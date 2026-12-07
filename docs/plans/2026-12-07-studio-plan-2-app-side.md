@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–5 done. Next: Task 6.
+**Status:** Tasks 1–6 done. Next: Task 7 (template).
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -226,7 +226,7 @@
 
 ---
 
-### Task 6: Functions contract and preview shim
+### Task 6: Functions contract and preview shim ✅
 
 **Files:**
 - Create: `sdk/src/functions.ts`, `sdk/src/dev.ts`
@@ -243,15 +243,15 @@
   - For each function it registers `POST /_rcs/cron/<name>`, which calls the handler with `trigger: "cron"`.
   - `load` is injected, so the template passes a dynamic `import()` of `functions/<name>/index.ts` and tests pass stubs.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `defineFunction adapts a Fission context and JSON-encodes object bodies`.
   - `defineFunction marks cron via X-Fission-Timer-Name`.
   - `mountPreviewFunctions routes /_fn/<name><path> by method and 404s other methods`.
   - `POST /_rcs/cron/<name> invokes with trigger cron`.
-- [ ] **Step 2:** Run `npm test -w sdk`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(sdk): function contract and preview function shim`.
+- [x] **Step 2:** Run `npm test -w sdk`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(sdk): function contract and preview function shim`.
 
 ---
 
@@ -439,3 +439,4 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
 - **Task 4:** `dataEndpoint` throws at startup when the token is empty, so a main Capp without `RCS_DATA_TOKEN` fails loudly instead of serving data to anyone. *Cost if wrong:* an app without functions still needs the token set. Plan 3 always sets it.
 - **Task 5:** the login token arrives in the callback URL's query string (`?token=`). Plan 4's broker must issue short-lived tokens, because a URL can end up in proxy logs. A form POST callback would avoid that; revisit in plan 4. *Cost if wrong:* a leaked URL grants a session until the token expires.
 - **Task 5:** `rcsAuth` throws at startup for an unknown `RCS_AUTH_MODE` or missing broker settings, instead of serving unauthenticated. `RCS_PREVIEW_USER` defaults to `preview` when unset. *Cost if wrong:* none.
+- **Task 6:** `defineFunction` returns the Fission handler with the plain handler attached as `.handler`; the preview shim calls `.handler`, so both paths share `invoke()`. A handler that returns nothing answers 204. A throw answers 500 with a generic body, and the error is logged, never sent. *Cost if wrong:* none.
