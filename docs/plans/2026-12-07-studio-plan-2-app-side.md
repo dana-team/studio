@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–4 done. Next: Task 5.
+**Status:** Tasks 1–5 done. Next: Task 6.
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -191,7 +191,7 @@
 
 ---
 
-### Task 5: Auth middleware
+### Task 5: Auth middleware ✅
 
 **Files:**
 - Create: `sdk/src/auth.ts`
@@ -212,17 +212,17 @@
     - A missing or invalid cookie → for `GET` with `Accept` containing `text/html`, 302 to `${RCS_AUTH_LOGIN_URL}?app=${encodeURIComponent(RCS_APP_ID)}&return=${encodeURIComponent(path+query)}`. Otherwise 401 JSON.
   - `/_rcs/data/*` is never covered by this middleware. It has its own token (Task 4).
 
-- [ ] **Step 1: Write the failing tests.** Generate an Ed25519 key with `jose.generateKeyPair("EdDSA")`, and inject a local JWKS through an `opts` test hook named `jwks`, so no network is used.
+- [x] **Step 1: Write the failing tests.** Generate an Ed25519 key with `jose.generateKeyPair("EdDSA")`, and inject a local JWKS through an `opts` test hook named `jwks`, so no network is used.
   - `valid cookie → handler sees currentUser`.
   - `expired / wrong aud / wrong iss / wrong alg (HS256) → redirect for html, 401 for json` (Review Focus 3).
   - `callback sets cookie and redirects to relative return; absolute return "https://evil" redirects to "/"`.
   - `allowedGroups enforced → 403`.
   - `preview mode injects RCS_PREVIEW_USER`.
   - `auth.enabled false passes without user`.
-- [ ] **Step 2:** Run `npm test -w sdk`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(sdk): broker and preview auth middleware`.
+- [x] **Step 2:** Run `npm test -w sdk`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(sdk): broker and preview auth middleware`.
 
 ---
 
@@ -437,3 +437,5 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
 - **Task 3:** each write is its own transaction with a rollback journal, about 5 ms on local disk. The 1005-insert test has a 60 s timeout. *Cost if wrong:* bulk writes are slow on NFS. A batch API can be added later.
 - **Task 4:** `dataFromEnv(manifest?, env?)` takes an optional `env` (default `process.env`), so tests don't change global state. `providerFromEnv` is exported too. *Cost if wrong:* none (additive).
 - **Task 4:** `dataEndpoint` throws at startup when the token is empty, so a main Capp without `RCS_DATA_TOKEN` fails loudly instead of serving data to anyone. *Cost if wrong:* an app without functions still needs the token set. Plan 3 always sets it.
+- **Task 5:** the login token arrives in the callback URL's query string (`?token=`). Plan 4's broker must issue short-lived tokens, because a URL can end up in proxy logs. A form POST callback would avoid that; revisit in plan 4. *Cost if wrong:* a leaked URL grants a session until the token expires.
+- **Task 5:** `rcsAuth` throws at startup for an unknown `RCS_AUTH_MODE` or missing broker settings, instead of serving unauthenticated. `RCS_PREVIEW_USER` defaults to `preview` when unset. *Cost if wrong:* none.
