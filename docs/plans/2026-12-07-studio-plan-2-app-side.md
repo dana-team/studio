@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–2 done. Next: Task 3.
+**Status:** Tasks 1–3 done. Next: Task 4.
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -115,7 +115,7 @@
 
 ---
 
-### Task 3: Data API and SQLite provider
+### Task 3: Data API and SQLite provider ✅
 
 **Files:**
 - Create: `sdk/src/data/types.ts`, `sdk/src/data/sqlite.ts`, `sdk/src/data/entity.ts`, `sdk/src/data/index.ts`
@@ -141,7 +141,7 @@
 - `where` and `orderBy` use `json_extract(data, '$.<field>')`. The field is interpolated **only after** checking it against the entity's declared field names (or `createdAt`/`updatedAt`, which map to columns). Values are always bound parameters.
 - Migration: `PRAGMA journal_mode=DELETE` (WAL is unsafe on NFS), `PRAGMA busy_timeout=10000`, then `BEGIN IMMEDIATE`, then `CREATE TABLE IF NOT EXISTS` for every entity, then `COMMIT`. Removing an entity drops nothing.
 
-- [ ] **Step 1: Write the failing tests** against a temp file:
+- [x] **Step 1: Write the failing tests** against a temp file:
   - `create then get round-trips, with id/createdAt/updatedAt`.
   - `list filters by where, orders, limits` (limit 2000 is capped to 1000).
   - `update merges patch and bumps updatedAt; returns null for missing id`.
@@ -149,10 +149,10 @@
   - `validation`: unknown field, wrong type (`number` given `"x"`), missing required field, value outside enum, `datetime` not ISO all throw `DataValidationError`.
   - `where on undeclared field "x') OR 1=1 --" throws DataValidationError` (Review Focus 4).
   - `concurrent migration` (Review Focus 5): two `SqliteProvider`s on the same file created back to back from two `worker_threads` both succeed. `sqlite_master` holds each table once.
-- [ ] **Step 2:** Run `npm test -w sdk`. Expected: FAIL.
-- [ ] **Step 3:** Implement as specified.
-- [ ] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(sdk): entity data API with node:sqlite provider`.
+- [x] **Step 2:** Run `npm test -w sdk`. Expected: FAIL.
+- [x] **Step 3:** Implement as specified.
+- [x] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(sdk): entity data API with node:sqlite provider`.
 
 ---
 
@@ -382,3 +382,12 @@ The image is built from the repo root:
 
   If Docker is unavailable, record that in the Status line and leave Step 2 unticked.
 - [ ] **Step 3:** Commit: `feat(workspace): preview workspace image`.
+
+---
+
+## Rulings made during implementation
+
+- **Task 3:** an entity field may not be named `id`, `createdAt` or `updatedAt`, because every stored record carries those. `parseManifest` rejects them (test: `rejects the reserved field name`). *Cost if wrong:* none; it only refuses manifests that would break.
+- **Task 3:** the `SqliteProvider` validates values and queries itself, not only through `Entity`, because the internal data endpoint (Task 4) passes untrusted input straight to the provider. *Cost if wrong:* validation runs twice on the main Capp's own calls (cheap).
+- **Task 3:** `where` takes only string, number, boolean or null values. Booleans are bound as 1/0, because `json_extract` returns JSON booleans as integers and `node:sqlite` won't bind JS booleans. *Cost if wrong:* no filtering on `json` fields.
+- **Task 3:** each write is its own transaction with a rollback journal, about 5 ms on local disk. The 1005-insert test has a 60 s timeout. *Cost if wrong:* bulk writes are slow on NFS. A batch API can be added later.

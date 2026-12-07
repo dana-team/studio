@@ -99,6 +99,10 @@ spec:
     expect(issuesOf(text).length).toBeGreaterThan(0);
   });
 
+  it.each(["id", "createdAt", "updatedAt"])("rejects the reserved field name %s", (name) => {
+    expect(issuesOf(valid.replace("title: {", `${name}: {`)).join("\n")).toMatch(new RegExp(`reserved field "${name}"`));
+  });
+
   it("rejects a wrong apiVersion", () => {
     expect(issuesOf(valid.replace("v1alpha1", "v9")).length).toBeGreaterThan(0);
   });
