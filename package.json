@@ -11,8 +11,9 @@
     "templates/*"
   ],
   "scripts": {
-    "test": "npm test --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present",
+    "build:sdk": "npm run build -w sdk",
+    "test": "npm run build:sdk && npm test --workspaces --if-present",
+    "typecheck": "npm run build:sdk && npm run typecheck --workspaces --if-present",
     "build": "npm run build --workspaces --if-present"
   }
 }

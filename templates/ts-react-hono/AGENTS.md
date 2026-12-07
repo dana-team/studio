@@ -1,0 +1,29 @@
+# Rules for changing this app
+
+These rules apply to anyone changing this code, human or model. Studio's
+coding agent follows them strictly.
+
+1. Work inside this skeleton: `server/`, `web/`, `shared/`, `functions/`,
+   `rcs-app.yaml`, `test/`. Do not change `scripts/`, `Dockerfile`,
+   `tsconfig.json` or `web/vite.config.ts`.
+2. All data access goes through `@rcs/sdk/data` (`data.entity<T>("Name")`).
+   Do not open files or databases directly, and do not keep data in memory
+   between requests.
+3. Declare every entity in `rcs-app.yaml` (PascalCase name, camelCase fields,
+   types `string | number | boolean | datetime | json`) and mirror it as an
+   interface in `shared/entities.ts`. Never name a field `id`, `createdAt` or
+   `updatedAt`.
+4. Background and scheduled work is a function: declare it under
+   `spec.functions` in `rcs-app.yaml` with `http` or `cron` triggers, write
+   `functions/<name>/index.ts` as `export default defineFunction(async (req) => ...)`
+   from `@rcs/sdk/functions`, and run `npm run build` so its bundle is committed.
+   A function bundle must stay under 256 KiB.
+5. Keep `GET /api/me`, the `rcsAuth()` middleware and the `/_rcs/data` mount
+   in `server/app.ts`. Never remove or weaken authentication.
+6. API routes live under `/api/`. The web app calls them with relative URLs.
+7. No new dependencies beyond this list:
+   - runtime: `@rcs/sdk`, `hono`, `@hono/node-server`, `react`, `react-dom`;
+   - development: `vite`, `@vitejs/plugin-react`, `esbuild`, `tsx`,
+     `concurrently`, `typescript`, `vitest`, `@types/node`, `@types/react`,
+     `@types/react-dom`.
+8. Before finishing: `npm run typecheck`, `npm test` and `npm run build` pass.

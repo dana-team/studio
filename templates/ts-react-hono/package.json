@@ -1,0 +1,35 @@
+{
+  "name": "@rcs-template/ts-react-hono",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "dev": "concurrently -k -n web,api \"vite --config web/vite.config.ts\" \"tsx watch server/dev.ts\"",
+    "build": "vite build --config web/vite.config.ts && esbuild server/main.ts --bundle --platform=node --format=esm --target=node24 --packages=external --outfile=dist/server.js && node scripts/build-functions.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@rcs/sdk": "*",
+    "hono": "^4.13.23",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "concurrently": "^10.1.0",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

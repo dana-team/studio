@@ -1,0 +1,17 @@
+# Declares this app to RCS Studio: its entities, functions and who may use it.
+# Schema: https://github.com/dana-team/studio/blob/main/schema/rcs-app.schema.json
+apiVersion: studio.rcs.dana.io/v1alpha1
+kind: App
+metadata:
+  name: app
+spec:
+  template:
+    name: ts-react-hono
+    version: "1"
+  entities:
+    - name: Note
+      fields:
+        title: { type: string, required: true }
+        done: { type: boolean }
+  auth:
+    enabled: true

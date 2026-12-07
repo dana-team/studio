@@ -22,8 +22,18 @@ export function providerFromEnv(manifest: Manifest, env: NodeJS.ProcessEnv = pro
   }
 }
 
+/**
+ * The manifest a function bundle carries in RCS_MANIFEST_JSON (validated when
+ * it was built), else the validated rcs-app.yaml. process.env.RCS_MANIFEST_JSON
+ * is spelled out so esbuild's define folds the branch and drops the YAML parser
+ * and schema validator from function bundles.
+ */
+function appManifest(): Manifest {
+  return process.env.RCS_MANIFEST_JSON ? (JSON.parse(process.env.RCS_MANIFEST_JSON) as Manifest) : loadManifest();
+}
+
 /** Entity access configured from the environment and the app's manifest. */
-export function dataFromEnv(manifest: Manifest = loadManifest(), env: NodeJS.ProcessEnv = process.env) {
+export function dataFromEnv(manifest: Manifest = appManifest(), env: NodeJS.ProcessEnv = process.env) {
   return createData(providerFromEnv(manifest, env), manifest);
 }
 

@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–6 done. Next: Task 7 (template).
+**Status:** Tasks 1–7 done (last commit: `feat(template): ts-react-hono app skeleton`). **Resume at Task 8 (workspace agent API).** Remaining after it: Task 9 (preview proxy), Task 10 (workspace image), Task 11 (deployment guide), then the final whole-plan review. Not yet verified: `docker build` of the template's Dockerfile; it needs a `package-lock.json`, which plan 3's Template adapter generates (see Rulings). Do it in Task 10 together with the workspace image. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first).
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -255,7 +255,7 @@
 
 ---
 
-### Task 7: Template `ts-react-hono`
+### Task 7: Template `ts-react-hono` ✅
 
 **Files** (under `templates/ts-react-hono/`):
 - `package.json`: `name` = `@rcs-template/ts-react-hono`, private, `"@rcs/sdk": "*"`. Plan 3's `Template` adapter rewrites `*` to the published version when it creates a repo. Scripts:
@@ -285,14 +285,14 @@
   - no new dependencies outside the approved list in this file.
 - Test: `templates/ts-react-hono/test/app.test.ts`
 
-- [ ] **Step 1: Write the failing test** `app.test.ts`, with `RCS_DATA_PROVIDER=sqlite` (temp file) and `RCS_AUTH_MODE=preview`:
+- [x] **Step 1: Write the failing test** `app.test.ts`, with `RCS_DATA_PROVIDER=sqlite` (temp file) and `RCS_AUTH_MODE=preview`:
   - `GET /api/me` returns the preview user;
   - `POST /api/notes` then `GET /api/notes` round-trips;
   - `POST /api/notes {}` (missing title) → 400.
-- [ ] **Step 2:** Run `npm test -w templates/ts-react-hono`. Expected: FAIL.
-- [ ] **Step 3:** Implement the template files listed above.
-- [ ] **Step 4:** Run `npm test -w templates/ts-react-hono && npm run typecheck -w templates/ts-react-hono && npm run build -w templates/ts-react-hono`. Expected: all pass; `dist/server.js` and `dist/web/index.html` exist.
-- [ ] **Step 5:** Commit: `feat(template): ts-react-hono app skeleton`.
+- [x] **Step 2:** Run `npm test -w templates/ts-react-hono`. Expected: FAIL.
+- [x] **Step 3:** Implement the template files listed above.
+- [x] **Step 4:** Run `npm test -w templates/ts-react-hono && npm run typecheck -w templates/ts-react-hono && npm run build -w templates/ts-react-hono`. Expected: all pass; `dist/server.js` and `dist/web/index.html` exist.
+- [x] **Step 5:** Commit: `feat(template): ts-react-hono app skeleton`.
 
 ---
 
@@ -441,3 +441,9 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
 - **Task 5:** `rcsAuth` throws at startup for an unknown `RCS_AUTH_MODE` or missing broker settings, instead of serving unauthenticated. `RCS_PREVIEW_USER` defaults to `preview` when unset. *Cost if wrong:* none.
 - **Task 6:** `defineFunction` returns the Fission handler with the plain handler attached as `.handler`; the preview shim calls `.handler`, so both paths share `invoke()`. A handler that returns nothing answers 204. A throw answers 500 with a generic body, and the error is logged, never sent. *Cost if wrong:* none.
 - **Task 7 (prep):** functions have no `rcs-app.yaml` at runtime. `loadManifest()` with no path now reads `RCS_MANIFEST_JSON` first; `build-functions.mjs` bakes it in through esbuild `define`. The schema is a JSON import copied to `sdk/src/` by `copy-schema`, no longer loaded with `createRequire(import.meta.url)`, which breaks in CJS bundles. The SDK no longer ships a `schema/` folder; plan 3's Go core reads `schema/` at the repo root. *Cost if wrong:* none known.
+- **Task 7:** function bundles are about 8 KB. `dataFromEnv` reads the inlined `RCS_MANIFEST_JSON` with `JSON.parse` through an esbuild-foldable ternary, so ajv and yaml (229 KB) stay out of function bundles. Pinned by the template test `keeps a function that uses data small` (< 64 KiB). A function that imports `@rcs/sdk/manifest` itself still pulls them in (about 245 KB, under the limit).
+- **Task 7:** `build-functions.mjs` exports `buildFunctions(root)` (testable) and writes `functions/<name>/dist/package.json` `{"type":"commonjs"}`, because the template is `"type": "module"`. Only `index.js` is deployed. A footer sets `module.exports = module.exports.default` so Fission calls the default export directly. *Cost if wrong:* if cfunc's Node env expects a named entrypoint, plan 3 sets it to the default.
+- **Task 7:** the server bundle is built with `--packages=external`, and the runtime image keeps production `node_modules`. `server/dev.ts` defaults `RCS_AUTH_MODE=preview`, SQLite at `.data/app.db` and a random `RCS_DATA_TOKEN`, so `npm run dev` works with no setup. `main.ts` answers JSON 404 for unknown `/api/*` and falls back to `index.html` for other paths.
+- **Task 7:** the template has its own self-contained `tsconfig.json` (Bundler resolution) and no lockfile in the monorepo. **Plan 3's Template adapter must** rewrite `"@rcs/sdk": "*"` to the published version and generate `package-lock.json` against the npm mirror before the first commit, because the Dockerfile runs `npm ci`. *Cost if wrong:* the image build fails on its first run.
+- **Task 7:** esbuild's postinstall is blocked by npm's `allowScripts`. It still works, because the postinstall only optimizes the binary path. Note this in the deployment guide (Task 11).
+- **Root scripts:** `npm test` and `npm run typecheck` run `build:sdk` first, because the template resolves `@rcs/sdk` from `sdk/dist`.
