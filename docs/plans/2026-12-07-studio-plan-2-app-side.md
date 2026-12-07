@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–3 done. Next: Task 4.
+**Status:** Tasks 1–4 done. Next: Task 5.
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -156,7 +156,7 @@
 
 ---
 
-### Task 4: Internal data endpoint, HTTP provider, `data` from env
+### Task 4: Internal data endpoint, HTTP provider, `data` from env ✅
 
 **Files:**
 - Create: `sdk/src/data/http.ts`, `sdk/src/data/endpoint.ts`, `sdk/src/data/env.ts`
@@ -179,15 +179,15 @@
   - `function dataFromEnv(manifest?: Manifest): ReturnType<typeof createData>`: `RCS_DATA_PROVIDER=sqlite` builds a `SqliteProvider(RCS_DATA_SQLITE_PATH)`, and `http` builds an `HttpProvider(RCS_DATA_URL, RCS_DATA_TOKEN)`. Any other value, or a missing required variable, throws with the variable's name. Validation runs on both sides, client and server.
   - `export const data` from `@rcs/sdk/data`: a lazy singleton built by `dataFromEnv()` on first use.
 
-- [ ] **Step 1: Write the failing tests** using `@hono/node-server` on port 0:
+- [x] **Step 1: Write the failing tests** using `@hono/node-server` on port 0:
   - `HttpProvider ↔ dataEndpoint ↔ SqliteProvider` passes the same CRUD scenario as Task 3 through `createData`.
   - `endpoint rejects missing token and wrong token with 401` (Review Focus 2).
   - `endpoint maps DataValidationError to 400 with issues`.
   - `dataFromEnv throws naming RCS_DATA_URL when http and unset`.
-- [ ] **Step 2:** Run `npm test -w sdk`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(sdk): internal data endpoint and http provider`.
+- [x] **Step 2:** Run `npm test -w sdk`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(sdk): internal data endpoint and http provider`.
 
 ---
 
@@ -435,3 +435,5 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
 - **Task 3:** the `SqliteProvider` validates values and queries itself, not only through `Entity`, because the internal data endpoint (Task 4) passes untrusted input straight to the provider. *Cost if wrong:* validation runs twice on the main Capp's own calls (cheap).
 - **Task 3:** `where` takes only string, number, boolean or null values. Booleans are bound as 1/0, because `json_extract` returns JSON booleans as integers and `node:sqlite` won't bind JS booleans. *Cost if wrong:* no filtering on `json` fields.
 - **Task 3:** each write is its own transaction with a rollback journal, about 5 ms on local disk. The 1005-insert test has a 60 s timeout. *Cost if wrong:* bulk writes are slow on NFS. A batch API can be added later.
+- **Task 4:** `dataFromEnv(manifest?, env?)` takes an optional `env` (default `process.env`), so tests don't change global state. `providerFromEnv` is exported too. *Cost if wrong:* none (additive).
+- **Task 4:** `dataEndpoint` throws at startup when the token is empty, so a main Capp without `RCS_DATA_TOKEN` fails loudly instead of serving data to anyone. *Cost if wrong:* an app without functions still needs the token set. Plan 3 always sets it.
