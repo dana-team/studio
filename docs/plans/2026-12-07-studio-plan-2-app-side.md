@@ -385,6 +385,50 @@ The image is built from the repo root:
 
 ---
 
+### Task 11: Deployment guide (initial)
+
+User requirement (2026-12-07): an in-depth deployment guide covering every dependency and configuration needed to deploy studio. Plans 3 and 4 **must extend** this guide in the same commit as each component they add; their Global Constraints repeat this rule.
+
+**Files:** create `docs/deployment.md`; link it from `README.md`.
+
+**Contents (the sections are fixed; each is complete for what exists after plan 2, and the parts plans 3 and 4 own are marked "added by plan 3/4"):**
+1. **Overview:** components and where each runs (studio API and UI, workspace pods, generated apps, functions, background functions), with an architecture diagram.
+2. **Platform prerequisites, with tested versions:**
+   - Kubernetes/OpenShift;
+   - container-app-operator with Capp `imageUpdate` (commit `fc644c3` or later);
+   - capp-backend with `whoami` (`be7396c` or later) and `resources.imagebuilds` (pending another team member);
+   - Knative Serving;
+   - Fission + capp-backend `resources.cfunc` and `cfunc.functions`;
+   - image-builder-operator with Shipwright, Tekton and cert-manager, and an `ImageBuildPolicy`;
+   - an NFS server and export;
+   - GitLab;
+   - a container registry;
+   - an npm mirror;
+   - an OpenAI-compatible model endpoint.
+3. **Air-gap mirroring checklist.** What must be in the mirrors, and how to produce the lists:
+   - base images (`node:24-alpine`, the Fission Node env and builder, the Shipwright buildah strategy images);
+   - the workspace image;
+   - the npm packages: `@rcs/sdk`, the full lockfile closure of the template, `npm ls --all --json` of `templates/ts-react-hono`.
+4. **Building and publishing artifacts:**
+   - `npm publish` of `@rcs/sdk` to the internal registry, with the version-matching rule for the template;
+   - `docker build` and push of the workspace image, with the `BASE_IMAGE` and `NPM_REGISTRY` build args.
+5. **Cluster configuration, with example YAML for each:**
+   - CappConfig `imageUpdate.pollInterval: 1m`;
+   - capp-backend values (`resources.cfunc` with a Node flavor using the mirrored images, `cfunc.functions.git.baseURL` = the GitLab instance, `resources.imagebuilds.enabled`, the auth mode);
+   - ImageBuildPolicy using buildah only;
+   - NFS export layout `<export>/<cluster>/<namespace>/<app>` and its permissions.
+6. **Per-namespace prerequisites** (spec D10) and what studio creates on first use.
+7. **Credentials and the shared-credential risk (spec D10):** the registry robot, the GitLab token and its scopes (create groups and projects, manage members, push), the model API key. The risk is stated plainly, with the override path through `CredentialProvider`.
+8. **Studio service configuration:** added by plan 3. **Login broker keys and JWKS:** added by plan 4. **Background functions:** added by plan 4.
+9. **Verification:** smoke tests after install (workspace image tree upload, `@rcs/sdk` install from the mirror, a template `npm ci` against the mirror). Plans 3 and 4 add end-to-end checks.
+10. **Troubleshooting:** a symptom → cause table, including imageUpdate `NoMatchingTag`/`RegistryUnauthorized`, ImageBuild `MissingPolicy`, the cfunc 256 KiB limit, and SQLite `database is locked`.
+
+- [ ] **Step 1:** Write `docs/deployment.md` with the sections above, and link it from `README.md`.
+- [ ] **Step 2:** Verify that every command in it which runs without a cluster (npm, docker) was actually run here, and that each one is marked as verified or not verified.
+- [ ] **Step 3:** Commit: `docs: deployment guide (initial)`.
+
+---
+
 ## Rulings made during implementation
 
 - **Task 3:** an entity field may not be named `id`, `createdAt` or `updatedAt`, because every stored record carries those. `parseManifest` rejects them (test: `rejects the reserved field name`). *Cost if wrong:* none; it only refuses manifests that would break.
