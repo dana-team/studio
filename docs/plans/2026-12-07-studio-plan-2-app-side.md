@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Task 1 done. Next: Task 2. Note: root `npm test` reports "No workspaces found" until Task 2 adds `sdk/`.
+**Status:** Tasks 1–2 done. Next: Task 3.
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -78,7 +78,7 @@
 
 ---
 
-### Task 2: `rcs-app.yaml` schema and manifest loader
+### Task 2: `rcs-app.yaml` schema and manifest loader ✅
 
 **Files:**
 - Create: `schema/rcs-app.schema.json` (JSON Schema 2020-12)
@@ -101,17 +101,17 @@
   - `function parseManifest(yamlText: string): Manifest`, which throws `ManifestError` (with a `.issues: string[]`) on any violation and applies the defaults;
   - `function loadManifest(path?: string): Manifest`: reads `path ?? process.env.RCS_MANIFEST_PATH ?? "./rcs-app.yaml"`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `parses a full valid manifest` checks that defaults are applied: `service.port` 8080, `auth.enabled` true.
   - `rejects unknown field at every level`: top level, `spec`, entity, field.
   - `rejects duplicate entity / function / field names`.
   - `rejects bad names`: entity `ticket`, field `Title`, field `a.b`, function `My_Fn`.
   - `rejects wrong apiVersion`.
   - `cron trigger requires schedule; http trigger requires method and path`.
-- [ ] **Step 2:** Run `npm test -w sdk`. Expected: FAIL (module missing).
-- [ ] **Step 3:** Implement the schema, `parseManifest` (yaml + ajv 2020 with `useDefaults`) and `loadManifest`.
-- [ ] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(sdk): rcs-app.yaml schema and manifest loader`.
+- [x] **Step 2:** Run `npm test -w sdk`. Expected: FAIL (module missing).
+- [x] **Step 3:** Implement the schema, `parseManifest` (yaml + ajv 2020 with `useDefaults`) and `loadManifest`.
+- [x] **Step 4:** Run `npm test -w sdk`. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(sdk): rcs-app.yaml schema and manifest loader`.
 
 ---
 
