@@ -8,8 +8,7 @@
     "node": ">=24"
   },
   "files": [
-    "dist",
-    "schema"
+    "dist"
   ],
   "exports": {
     ".": "./dist/index.js",
@@ -20,7 +19,7 @@
     "./dev": "./dist/dev.js"
   },
   "scripts": {
-    "copy-schema": "node -e \"require('node:fs').cpSync('../schema','schema',{recursive:true})\"",
+    "copy-schema": "node -e \"require('node:fs').copyFileSync('../schema/rcs-app.schema.json','src/rcs-app.schema.json')\"",
     "pretest": "npm run copy-schema",
     "prebuild": "npm run copy-schema",
     "build": "tsc -p tsconfig.build.json",
@@ -38,5 +37,6 @@
     "hono": "^4.13.23",
     "jose": "^6.3.0",
     "yaml": "^2.9.1"
-  }
+  },
+  "sideEffects": false
 }

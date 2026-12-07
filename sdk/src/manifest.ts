@@ -1,9 +1,10 @@
 // Loads and validates rcs-app.yaml against schema/rcs-app.schema.json, the
 // single schema studio's Go core validates with too.
 import { readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { Ajv2020 } from "ajv/dist/2020.js";
 import { parse } from "yaml";
+// Copied from ../../schema by the copy-schema script; a JSON import so bundlers inline it.
+import schema from "./rcs-app.schema.json" with { type: "json" };
 
 export type FieldType = "string" | "number" | "boolean" | "datetime" | "json";
 
@@ -48,9 +49,7 @@ export class ManifestError extends Error {
   }
 }
 
-const require = createRequire(import.meta.url);
-const schema: object = require("../schema/rcs-app.schema.json");
-const validate = new Ajv2020({ allErrors: true, useDefaults: true, strict: true }).compile(schema);
+const validate = new Ajv2020({ allErrors: true, useDefaults: true, strict: true }).compile(schema as object);
 
 /** Field names every stored record carries; an entity may not declare them. */
 export const RESERVED_FIELDS: ReadonlySet<string> = new Set(["id", "createdAt", "updatedAt"]);
@@ -87,7 +86,14 @@ export function parseManifest(yamlText: string): Manifest {
   return manifest;
 }
 
-/** Reads and parses the manifest at path, RCS_MANIFEST_PATH, or ./rcs-app.yaml. */
+/**
+ * The app's manifest: the file at path if given; else RCS_MANIFEST_JSON (the
+ * manifest inlined into function bundles at build time); else the file at
+ * RCS_MANIFEST_PATH or ./rcs-app.yaml.
+ */
 export function loadManifest(path?: string): Manifest {
+  // Written out in full so esbuild's define can replace it in function bundles.
+  const inline = process.env.RCS_MANIFEST_JSON;
+  if (!path && inline) return parseManifest(inline);
   return parseManifest(readFileSync(path ?? process.env.RCS_MANIFEST_PATH ?? "./rcs-app.yaml", "utf8"));
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ManifestError, parseManifest } from "../src/manifest.js";
+import { loadManifest, ManifestError, parseManifest } from "../src/manifest.js";
 
 const valid = `
 apiVersion: studio.rcs.dana.io/v1alpha1
@@ -115,5 +115,17 @@ spec:
 
   it("rejects text that is not YAML", () => {
     expect(issuesOf("a: [").length).toBeGreaterThan(0);
+  });
+});
+
+describe("loadManifest", () => {
+  it("prefers RCS_MANIFEST_JSON, which function bundles carry instead of a file", () => {
+    const json = JSON.stringify(parseManifest(valid));
+    process.env.RCS_MANIFEST_JSON = json;
+    try {
+      expect(loadManifest().metadata.name).toBe("tickets");
+    } finally {
+      delete process.env.RCS_MANIFEST_JSON;
+    }
   });
 });
