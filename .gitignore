@@ -1,0 +1,6 @@
+node_modules/
+dist/
+!templates/*/functions/*/dist/
+*.log
+.superpowers/
+coverage/
