@@ -98,7 +98,7 @@ function table(entity: string): string {
 }
 
 function column(field: string): string {
-  return COLUMNS[field] ?? `json_extract(data, '$.${field}')`;
+  return Object.hasOwn(COLUMNS, field) ? COLUMNS[field]! : `json_extract(data, '$.${field}')`;
 }
 
 function fromRow(row: Row): Stored<object> {

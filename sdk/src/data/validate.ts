@@ -45,7 +45,7 @@ export function validateValue(spec: EntitySpec, value: unknown, patch: boolean):
   const record = value as Record<string, unknown>;
   const issues: string[] = [];
   for (const [field, v] of Object.entries(record)) {
-    const fieldSpec = spec.fields[field];
+    const fieldSpec = Object.hasOwn(spec.fields, field) ? spec.fields[field] : undefined;
     if (!fieldSpec) {
       issues.push(`${field}: not a field of ${spec.name}`);
       continue;

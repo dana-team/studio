@@ -54,6 +54,9 @@ const validate = new Ajv2020({ allErrors: true, useDefaults: true, strict: true 
 /** Field names every stored record carries; an entity may not declare them. */
 export const RESERVED_FIELDS: ReadonlySet<string> = new Set(["id", "createdAt", "updatedAt"]);
 
+/** Object.prototype names (toString, constructor, ...): as fields they would shadow methods every record needs. */
+const PROTOTYPE_NAMES: ReadonlySet<string> = new Set(Object.getOwnPropertyNames(Object.prototype));
+
 function duplicates(names: string[]): string[] {
   const seen = new Set<string>();
   return names.filter((n) => (seen.has(n) ? true : (seen.add(n), false)));
@@ -75,9 +78,13 @@ export function parseManifest(yamlText: string): Manifest {
   const manifest = doc as Manifest;
   const issues = [
     ...(manifest.spec.entities ?? []).flatMap((e) =>
-      Object.keys(e.fields)
-        .filter((f) => RESERVED_FIELDS.has(f))
-        .map((f) => `entity "${e.name}": reserved field "${f}" (every record already has id, createdAt and updatedAt)`),
+      Object.keys(e.fields).flatMap((f) =>
+        RESERVED_FIELDS.has(f)
+          ? [`entity "${e.name}": reserved field "${f}" (every record already has id, createdAt and updatedAt)`]
+          : PROTOTYPE_NAMES.has(f)
+            ? [`entity "${e.name}": reserved field "${f}" (a built-in JavaScript object property)`]
+            : [],
+      ),
     ),
     ...duplicates((manifest.spec.entities ?? []).map((e) => e.name)).map((n) => `duplicate entity "${n}"`),
     ...duplicates((manifest.spec.functions ?? []).map((f) => f.name)).map((n) => `duplicate function "${n}"`),

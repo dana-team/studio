@@ -117,6 +117,16 @@ describe("validation", () => {
     await expect(provider.create("Ticket", value)).rejects.toBeInstanceOf(DataValidationError);
   });
 
+  it.each(["toString", "hasOwnProperty", "constructor", "__proto__", "valueOf"])(
+    "rejects the Object.prototype name %s as an unknown field, in the entity and in the provider",
+    async (name) => {
+      const value = JSON.parse(`{"title": "x", "${name}": {"a": 1}}`) as Ticket;
+      await expect(createData(provider, manifest).entity<Ticket>("Ticket").create(value)).rejects.toBeInstanceOf(DataValidationError);
+      await expect(provider.create("Ticket", value)).rejects.toBeInstanceOf(DataValidationError);
+      await expect(provider.list("Ticket", { where: { [name]: 1 } })).rejects.toBeInstanceOf(DataValidationError);
+    },
+  );
+
   it("checks only type and enum on update", async () => {
     const tickets = createData(provider, manifest).entity<Ticket>("Ticket");
     const created = await tickets.create({ title: "x" });
