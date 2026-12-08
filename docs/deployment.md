@@ -440,6 +440,23 @@ These are written into an app **when it is created**. Changing them later affect
 
 The agent may not write `scripts/**`, `Dockerfile`, `tsconfig.json`, `web/vite.config.ts`, `server/main.ts`, `server/production.ts`, `server/dev.ts`, `.npmrc`, `package-lock.json` or `functions/*/dist/**` (the last two are written by `npm install` / `npm run build` in the workspace). Its rules are the template's `AGENTS.md`.
 
+### 8.5 Model (`model`, driver `openai`)
+
+Any endpoint that speaks the OpenAI `POST <baseURL>/chat/completions` API **with streaming tool calls** (`stream: true` plus `tools`, answering `delta.tool_calls`): vLLM (`--enable-auto-tool-choice` and the model's `--tool-call-parser`), Ollama, LiteLLM, most gateways. A model or server without tool calling cannot drive the agent; studio shows the endpoint's 400 message.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `baseURL` | required | e.g. `https://llm.example.com/v1` (studio appends `/chat/completions`) |
+| `model` | required | the model name the endpoint expects |
+| `maxTokens` | `8192` | per answer; a `write_file` of a large file needs room |
+| `temperature` | `0.2` | |
+| `timeout` | `10m` | one model call, including the whole stream |
+
+- **Key:** `STUDIO_MODEL_API_KEY` (env, from a Secret), sent as `Authorization: Bearer`. Optional: leave it unset for an endpoint without auth.
+- **Retries:** 429, 5xx and connection failures are retried 3 times (after 1 s, 2 s, 4 s), but only before any of the answer has arrived. A stream that breaks off midway is not retried; the round fails and the user's edits so far are kept (they can send the message again).
+- Studio reaches the endpoint from its own pod: allow egress to it, and add its CA to the image's trust store if it uses a private CA.
+- Model quality matters more than size limits: the agent needs a coding model that follows tool schemas reliably.
+
 ---
 
 ## 9. Verification after install

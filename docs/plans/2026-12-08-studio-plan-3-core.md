@@ -288,11 +288,11 @@
   - Retries 429/5xx up to 3 times (1 s, 2 s, 4 s) **only before the first streamed byte**. A stream that ends without `[DONE]` or a `finish_reason` → `ErrStreamInterrupted`.
 - Produces `agent.FileStreamer`: `Feed(argsDelta string) (path string, textDelta string)`. It finds `"path":"…"` and then decodes the `"content":"…` JSON string incrementally (escapes, `\uXXXX` including surrogate pairs split across chunks), so the UI sees the file as it is written (spec D7).
 
-- [ ] **Step 1: Write the failing tests:** `TestStream_TextAndToolCalls` (a recorded two-tool-call stream assembles both calls with full arguments); `TestStream_SendsToolsAndAuth`; `TestStream_RetriesBeforeFirstByte` (500, 500, then OK → success, 3 requests); `TestStream_NoRetryAfterFirstByte` + `TestStream_CutMidToolCall` → `ErrStreamInterrupted` (Review Focus 3); `TestFileStreamer` (table: content split at every byte boundary of `"a\"b\\né😀"` reassembles exactly; `content` before `path` still yields the path once known).
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run → PASS. Add the model section to `docs/deployment.md` §8 (endpoint, key env var, that the model must support tool calls with streaming).
-- [ ] **Step 5:** Commit `feat(core): OpenAI-compatible streaming model provider`.
+- [x] **Step 1: Write the failing tests:** `TestStream_TextAndToolCalls` (a recorded two-tool-call stream assembles both calls with full arguments); `TestStream_SendsToolsAndAuth`; `TestStream_RetriesBeforeFirstByte` (500, 500, then OK → success, 3 requests); `TestStream_NoRetryAfterFirstByte` + `TestStream_CutMidToolCall` → `ErrStreamInterrupted` (Review Focus 3); `TestFileStreamer` (table: content split at every byte boundary of `"a\"b\\né😀"` reassembles exactly; `content` before `path` still yields the path once known).
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run → PASS. Add the model section to `docs/deployment.md` §8 (endpoint, key env var, that the model must support tool calls with streaming).
+- [x] **Step 5:** Commit `feat(core): OpenAI-compatible streaming model provider`.
 
 ---
 

@@ -3,7 +3,12 @@ package ports
 import (
 	"context"
 	"encoding/json"
+	"errors"
 )
+
+// ErrStreamInterrupted: the model's answer stopped before it was complete.
+// It is never retried, because part of the answer was already delivered.
+var ErrStreamInterrupted = errors.New("model stream interrupted")
 
 // Message is one chat message.
 type Message struct {
