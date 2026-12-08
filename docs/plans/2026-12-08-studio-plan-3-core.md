@@ -1,0 +1,459 @@
+# Studio Plan 3 — Studio Core (Go API, ports and adapters) Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+> **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
+
+**Status:** Plan written (2026-12-08), awaiting the user's review. Nothing implemented yet.
+
+**Goal:** Build the `studio` service: a Go API that lets a logged-in capp-backend user create an app in one of their namespaces, edit it by chat with a coding model against a live preview workspace, commit every round to git, and publish it as a Capp (plus cfunc functions) built by an ImageBuild.
+
+**Architecture:**
+- A Gin API at the repo root (`cmd/studio`, `internal/...`, Go module `github.com/dana-team/studio`).
+- The core (`internal/agent`, `internal/session`, `internal/api`) depends only on the port interfaces in `internal/ports`.
+- Every adapter is its own package under `internal/adapters/<port>/<name>`. It registers a factory by name in `init()`; `config` selects it by `driver`. `cmd/studio/adapters.go` blank-imports the adapters. Adding a provider means adding a package and one import line, and changes no core code (spec D3).
+- All interactive cluster work goes through capp-backend **with the caller's own token** (spec D2). Plan 3 holds no Kubernetes service credential.
+
+**Tech Stack:** Go 1.27, Gin v1.12, `modernc.org/sqlite` (pure Go, no cgo), `github.com/santhosh-tekuri/jsonschema/v6`, `gopkg.in/yaml.v3`, `github.com/dana-team/capp-backend/pkg/api/...` (DTOs only), the `git` CLI, `net/http` + `httptest` for every HTTP adapter and its tests.
+
+**Spec:** `docs/specs/2026-12-07-rcs-studio-design.md` (D1–D7, D9, D10, D12; the env side of D11). Plan 1 (`…-plan-1-capp-backend.md`) defines the whoami and ImageBuild APIs; plan 2 (`…-plan-2-app-side.md`) defines the SDK, the template, the workspace agent API and the environment contract. Plan 4 builds the web UI, the login broker endpoints and the background functions (D14).
+
+## Global Constraints
+
+- Code lives in `/home/dvir/projects/capp/studio`. Commits go **directly to `main`** in this repo (user-authorised). Never commit to `main` in any other repo.
+- **Update `docs/deployment.md` in the same commit as each component a task adds** (user requirement). §8 "Studio service configuration" is written by this plan.
+- Go tests run with `go test ./cmd/... ./internal/... ./schema/...` (never `./...`: it would walk `node_modules`). `go vet` on the same patterns and `gofmt -l .` (empty) pass at the end of every task. The root `npm test` and `npm run typecheck` keep passing.
+- No cgo. The binary builds with `CGO_ENABLED=0`.
+- Every HTTP adapter takes a base URL and an `*http.Client`, and is tested against `httptest.Server`. No test needs a cluster, GitLab or a model.
+- Secrets come from environment variables only, never from the config file: `STUDIO_MODEL_API_KEY`, `STUDIO_GITLAB_TOKEN`, `STUDIO_REGISTRY_PASSWORD`, `STUDIO_GIT_CLONE_TOKEN`. No secret appears in logs, events, error messages, process arguments or URLs.
+- Names studio creates in a user namespace (app name `<app>`, which may not start with `studio-`):
+  - main Capp `<app>`; ImageBuild `<app>`;
+  - runtime Secret `studio-rt-<app>`;
+  - workspace Capp and Secret `studio-ws-<app>` (one active session per app, so one name);
+  - functions `<app>-<function>`;
+  - cfunc pool `studio-node`;
+  - shared credential Secrets `studio-registry` (dockerconfigjson) and `studio-git` (basic-auth).
+- App id = `<cluster>/<namespace>/<app>`. GitLab project `<rootGroup>/<cluster>/<namespace>/<app>` (`rootGroup` default `rcs-apps`). Image `<registry.host>/<registry.project>/<cluster>/<namespace>/<app>:latest` (`project` default `rcs-apps`).
+- Branches: `main` (published) and `studio/draft` (every round). Publish merges draft into main.
+- Environment contract: plan 2's table, plus `RCS_SECRETS_ROOT` for functions (Task 13).
+
+## Review Focus
+
+1. **Another user's valid token on someone else's session** (events, files, messages, preview link, cancel, end) must get 404, and app routes in a namespace the caller cannot read must get capp-backend's 403/404, never Store data. Tested in Tasks 5 and 12.
+2. **Hostile tool arguments from the model** (`../x`, `/etc/passwd`, `.git/config`, `node_modules/x`, `Dockerfile`, `scripts/x`, `functions/a/dist/index.js`, a NUL byte, a 2 MiB file) must come back to the model as a tool error, with the overlay and the workspace untouched. Tested in Task 11.
+3. **A round that does not converge**: the model never calls `finish`, the stream drops in the middle of a tool call, checks keep failing, or the caller's token expires mid-round. The round must end `failed` with a reason event after the configured limits, with no commit, the overlay kept, and the session still usable. Tested in Tasks 9, 11 and 12.
+4. **Concurrent use of one app**: a second user starting a session gets 409 naming the owner; the same user in a second tab reattaches; an expired lease can be taken over; two messages sent at once give one 202 and one 409. Tested in Tasks 3 and 12.
+5. **Publishing again, and hand edits**: a second publish updates (never duplicates) the ImageBuild, Capp and functions; a function removed from `rcs-app.yaml` is deleted; the runtime data token is never regenerated; `main` changed by hand since the session started merges cleanly or gives 409 with nothing pushed. Tested in Task 14.
+
+---
+
+### Task 1: Go module, config, adapter registry, ports
+
+**Files:**
+- Create: `go.mod` (`module github.com/dana-team/studio`, `go 1.27`), `cmd/studio/main.go`, `cmd/studio/adapters.go`, `internal/config/config.go`, `internal/registry/registry.go`, `internal/ports/*.go` (one file per port plus `types.go`), `config/studio.example.yaml`, `Makefile` (`test-go`, `vet`, `fmt-check`, `build`).
+- Modify: `.gitignore` (`/bin/`), `README.md` (layout: Go service at the root).
+- Test: `internal/config/config_test.go`, `internal/registry/registry_test.go`
+
+**Interfaces:**
+- Produces `internal/ports` (all later tasks code against these):
+  - `type Caller struct { Token, Username string; Groups []string }`
+  - `type RepoRef struct { Cluster, Namespace, App string }`, method `ID() string` (`cluster/namespace/app`).
+  - `type FileTree map[string][]byte` (POSIX relative path → content).
+  - `type Changes struct { Write FileTree; Delete []string }`
+  - `type Author struct { Username, Name, Email string }`
+  - `type Repo struct { Ref RepoRef; CloneURL, WebURL string }`
+  - `type MergeResult struct { SHA string; Conflicts []string }`
+  - `GitProvider`: `EnsureRepo(ctx, RepoRef) (Repo, bool /*created*/, error)`; `ReadTree(ctx, Repo, branch string) (FileTree, string /*head*/, error)`; `Commit(ctx, Repo, branch, base string, Changes, Author, message string) (string, error)`; `Merge(ctx, Repo, from, into string, Author, message string, allowConflicts bool) (MergeResult, error)`; `CreateBranch(ctx, Repo, name, from string) error` (no-op when it exists). Errors: `ErrBranchNotFound`, `ErrBaseMoved`, `ErrMergeConflict`.
+  - `AccessSync`: `Sync(ctx, Caller, RepoRef) (SyncReport, error)`; `type SyncReport struct { Added, Removed, Updated, Skipped []string; Warnings []string }`.
+  - `ModelProvider`: `Stream(ctx, ChatRequest, func(Delta)) (Message, error)`, with `Message{Role, Content string; ToolCalls []ToolCall; ToolCallID string}`, `ToolCall{ID, Name, Arguments string}`, `ToolDef{Name, Description string; Parameters json.RawMessage}`, `ChatRequest{Messages []Message; Tools []ToolDef}`, `Delta{Text string; ToolIndex int; ToolID, ToolName, ArgsDelta string}`.
+  - `PreviewProvider`: `Ensure(ctx, Caller, WorkspaceSpec) (Workspace, error)`; `Destroy(ctx, Caller, RepoRef) error`; `Agent(Workspace) WorkspaceAgent`. `WorkspaceSpec{Ref RepoRef; Owner Caller}`; `Workspace{Ref RepoRef; URL, Token string}`.
+  - `WorkspaceAgent`: `PutTree(ctx, FileTree) error`; `PutFile(ctx, path string, data []byte) error`; `DeleteFile(ctx, path string) error`; `GetFile(ctx, path string) ([]byte, error)`; `ListFiles(ctx) ([]string, error)`; `Exec(ctx, command string) (ExecResult, error)`; `Restart(ctx) error`; `PreviewLink(ctx) (string /*absolute URL*/, error)`; `Logs(ctx, func(line string)) error`. `ExecResult{ExitCode int; Output string; TimedOut bool}`.
+  - `Builder`: `Ensure(ctx, Caller, BuildSpec) error`; `Status(ctx, Caller, RepoRef) (BuildStatus, error)`. `BuildSpec{Ref RepoRef; GitURL, Revision, OutputImage, CloneSecret, PushSecret string}`; `BuildStatus{Phase, Message, LatestImage string}` (`Pending|Building|Succeeded|Failed`).
+  - `Runtime`: `Apply(ctx, Caller, Deploy) (DeployResult, error)`; `Status(ctx, Caller, RepoRef) (RuntimeStatus, error)`. `Deploy{Ref RepoRef; Repo Repo; Revision string; Manifest *manifest.Manifest; Image string; PreviousFunctions []string}`; `DeployResult{Functions []string; URL string}`; `RuntimeStatus{Ready, ImageResolved bool; ResolvedDigest, Message string}`.
+  - `AppAuthProvider`: `AppEnv(RepoRef) []EnvVar` (`EnvVar{Name, Value string}`).
+  - `Template`: `ID() string`; `Version() string`; `Skeleton(appName string) (FileTree, error)`; `SystemPrompt() string`; `Checks() []string`; `InstallCommand() string`; `GeneratedPaths() []string` (globs); `Writable(path string) error`.
+  - `CredentialProvider`: `NamespaceSecrets(ctx, cluster, namespace string) ([]SecretSpec, error)`; `Refs() CredentialRefs`. `SecretSpec{Name, Type string; Data map[string]string}`; `CredentialRefs{Registry, Git string}`.
+  - `Store` (Task 3 defines its methods in the same package).
+- Produces `internal/registry`: `func Register[T any](port, name string, f func(Deps, yaml.Node) (T, error))`, `func Build[T any](port, name string, d Deps, opts yaml.Node) (T, error)` (unknown name → error listing the registered names), and `type Deps struct { Config *config.Config; Backend *cappbackend.Client; Log *slog.Logger; Git ports.GitProvider }` (fields filled as wiring proceeds; Task 4 adds `Backend`).
+- Produces `internal/config`: `Load(path string, env func(string) string) (*Config, error)`. Each port section is `{driver: <name>, options: <yaml>}`. Top-level fields: `listen` (default `:8080`), `publicURL` (required), `cappBackend.url` (required), `cappBackend.timeout` (default 30s), `clusters[] {name, appHostname, workspaceHostname}` (templates with `{app}` and `{namespace}`), `registry {host, project}`, `cfunc {pool: studio-node, flavor: node}`, `nfs {server, exportPath, capacity}` (platform facts shared by prerequisites and the runtime), `agent {maxSteps: 60, maxCheckAttempts: 3, historyRounds: 10}`, and the port sections `store, model, git, accessSync, credentials, template, preview, builder, runtime, appAuth`.
+
+- [ ] **Step 1: Write the failing tests**
+  - `TestLoad_Defaults`: a minimal file gives `Listen == ":8080"`, `Agent.MaxSteps == 60`, `Agent.MaxCheckAttempts == 3`.
+  - `TestLoad_RequiresPublicURLAndBackend`: each missing → error naming the key.
+  - `TestLoad_HostnameTemplatesNeedPlaceholders`: an `appHostname` without `{app}` → error.
+  - `TestLoad_RejectsSecretsInFile`: a key named `apiKey`, `token` or `password` anywhere under a port's `options` → error "secrets come from environment variables".
+  - `TestRegistry_BuildUnknownListsKnown`: register `fake` under port `model`; `Build("model","nope")` → error containing `fake`.
+  - `TestRegistry_PassesOptions`: the factory receives the `options` node and decodes it.
+- [ ] **Step 2:** Run `go test ./internal/config/ ./internal/registry/` → FAIL (packages missing).
+- [ ] **Step 3:** Implement `config`, `registry`, the `ports` types above, `cmd/studio/main.go` (flags `--config`; loads config, builds the slog JSON logger, exits non-zero on a config error; wiring grows in later tasks) and `config/studio.example.yaml` (every key, commented).
+- [ ] **Step 4:** Run the tests, `go vet`, `gofmt -l .` → PASS, clean.
+- [ ] **Step 5:** Commit `feat(core): Go module, config, adapter registry and ports`.
+
+---
+
+### Task 2: Manifest validation in Go, shared fixtures with the SDK
+
+**Files:**
+- Create: `schema/schema.go` (`package schema`, `//go:embed rcs-app.schema.json`, `var JSON []byte`), `internal/manifest/manifest.go`, `schema/testdata/valid/*.yaml`, `schema/testdata/invalid/*.yaml` (each invalid file starts with a comment line `# expect: <substring of the error>`).
+- Modify: `sdk/test/manifest.test.ts`: add a test that loads every fixture and checks the same verdicts.
+- Test: `internal/manifest/manifest_test.go`
+
+**Interfaces:**
+- Produces `internal/manifest`:
+  - `type Manifest struct` mirroring the schema: `APIVersion, Kind string`, `Metadata{Name}`, `Spec{Template{Name, Version}; Service{Port int; Size string; Env []EnvVar}; Functions []Function; Entities []Entity; Auth{Enabled *bool; AllowedUsers, AllowedGroups []string}}`, `Function{Name string; Triggers []Trigger}`, `Trigger{Type, Method, Path, Schedule string}`, `Entity{Name string; Fields map[string]Field}`, `Field{Type string; Required bool; Enum []string}`.
+  - `func Parse(data []byte) (*Manifest, error)`: YAML → JSON → schema validation (`jsonschema/v6`, draft 2020-12) → the code checks the SDK makes (reserved fields `id`, `createdAt`, `updatedAt`; every `Object.prototype` name — hard-code the list `constructor, hasOwnProperty, isPrototypeOf, propertyIsEnumerable, toLocaleString, toString, valueOf, __proto__, __defineGetter__, __defineSetter__, __lookupGetter__, __lookupSetter__`; duplicate entity names; duplicate function names). Returns `*ValidationError{Issues []string}`.
+  - `func AddEntity(src []byte, e Entity) ([]byte, error)` and `func AddFunction(src []byte, f Function) ([]byte, error)`: edit the YAML node tree (comments kept), then `Parse` the result; any issue → error, source unchanged.
+
+- [ ] **Step 1: Write the fixtures and the failing tests.**
+  - Fixtures: `valid/template.yaml` (the template's `rcs-app.yaml`), `valid/full.yaml` (service, two functions, http + cron, auth lists); `invalid/` one each for: unknown top-level key, wrong apiVersion, bad app name `Bad_Name`, reserved field `id`, prototype field `constructor`, duplicate entity, duplicate function, http trigger without `path`, field type `date`.
+  - `TestParse_Fixtures`: every `valid/` parses; every `invalid/` fails with an issue containing its `# expect:` text.
+  - `TestAddEntity_KeepsCommentsAndValidates`: adding `Ticket{title: string required}` to the template keeps the header comment; adding an entity named `Note` again → error, and the returned bytes are nil.
+  - `TestAddFunction_Validates`: a cron function is added; a function with zero triggers → error.
+  - SDK: `"agrees with the shared fixtures"` iterates `../../schema/testdata`.
+- [ ] **Step 2:** Run `go test ./internal/manifest/ ./schema/` and `npm test -w sdk` → Go FAIL (package missing); SDK may already pass — if it fails on a fixture, the SDK and Go disagree: stop and fix the fixture or the side that is wrong.
+- [ ] **Step 3:** Implement `schema/schema.go` and `internal/manifest`.
+- [ ] **Step 4:** Run both suites → PASS.
+- [ ] **Step 5:** Commit `feat(core): rcs-app.yaml validation in Go, fixtures shared with the SDK`.
+
+---
+
+### Task 3: Store (SQLite)
+
+**Files:**
+- Create: `internal/ports/store.go`, `internal/adapters/store/sqlite/sqlite.go`, `…/migrations.go`
+- Test: `internal/adapters/store/sqlite/sqlite_test.go`
+
+**Interfaces:**
+- Produces in `ports`:
+  - Records: `App{ID, Cluster, Namespace, Name, CloneURL, WebURL, Template, TemplateVersion, CreatedBy string; CreatedAt time.Time; Functions []string}`; `Session{ID, AppID, Owner, Status, WorkspaceURL, WorkspaceToken, DraftHead string; CreatedAt, LastSeen time.Time}` (`Status`: `starting|active|ended|failed`); `Lock{AppID, SessionID, Owner string; ExpiresAt time.Time}`; `Round{SessionID string; N int; Request, Status, Summary, CommitSHA, Reason string; StartedAt time.Time; EndedAt *time.Time}` (`running|committed|failed|cancelled`); `Event{SessionID string; Seq int64; Type string; Data json.RawMessage; At time.Time}`; `Publish{ID, AppID, Kind, CommitSHA, Phase, Message, StartedBy string; StartedAt, UpdatedAt time.Time}` (`Kind`: `publish|sync`; `Phase`: `building|deploying|live|failed`).
+  - `Store` methods: `CreateApp`, `GetApp(id)`, `ListApps(cluster, ns)`, `SetAppFunctions(id, []string)`; `CreateSession`, `GetSession(id)`, `UpdateSession(Session)`, `ActiveSessionFor(appID)`; `AcquireLock(appID, sessionID, owner string, ttl time.Duration, now time.Time) (Lock, bool, error)` (true when acquired or already held by this session; false returns the current holder); `ReleaseLock(appID, sessionID)`; `StartRound(sessionID, request) (Round, error)` (fails with `ErrRoundRunning` if one is `running`); `FinishRound(Round)`; `ListRounds(sessionID)`; `AppendEvent(sessionID, type string, data any) (Event, error)` (seq increases by 1 per session); `EventsAfter(sessionID string, seq int64) ([]Event, error)`; `PutOverlay(sessionID, path string, data []byte)`, `DeleteOverlay(sessionID, path)` (records a deletion), `Overlay(sessionID) (ports.Changes, error)`, `ClearOverlay(sessionID)`; `CreatePublish`, `UpdatePublish`, `GetPublish(id)`, `ListPublishes(appID)`. Errors `ErrNotFound`, `ErrExists`, `ErrRoundRunning`.
+- Options: `path` (required), `journalMode` (`wal` default; `delete` for NFS).
+
+- [ ] **Step 1: Write the failing tests** (each on a temp file):
+  - `TestLock_SecondSessionDenied` / `TestLock_SameSessionRenews` / `TestLock_ExpiredTakenOver` (Review Focus 4): with an injected `now`.
+  - `TestLock_Concurrent`: 20 goroutines acquire for different sessions at once → exactly one true.
+  - `TestStartRound_OneAtATime` (Review Focus 4).
+  - `TestEvents_SeqAndAfter`: three appends → seq 1,2,3; `EventsAfter(…,1)` returns 2 and 3.
+  - `TestOverlay_WriteDeleteClear`: write a, write b, delete b, delete c → `Changes{Write:{a}, Delete:[b,c]}`; clear → empty.
+  - `TestApp_DuplicateIsErrExists`, `TestReopen_KeepsData` (migrations run twice without error).
+- [ ] **Step 2:** Run `go test ./internal/adapters/store/sqlite/` → FAIL.
+- [ ] **Step 3:** Implement with `modernc.org/sqlite`, `busy_timeout=10000`, one `*sql.DB` with `SetMaxOpenConns(1)` (single writer; the service runs one replica, spec D12). Register as `store`/`sqlite`.
+- [ ] **Step 4:** Run → PASS. Add the Store section to `docs/deployment.md` §8 (PVC, `journalMode`, single replica, backup = copy the file while studio is stopped).
+- [ ] **Step 5:** Commit `feat(core): SQLite store for apps, sessions, locks, rounds, events and publishes`.
+
+---
+
+### Task 4: capp-backend client
+
+**Files:**
+- Create: `internal/cappbackend/client.go`, `…/imagebuilds.go` (local copy of plan 1's ImageBuild DTOs, with a comment to switch to `pkg/api/imagebuilds` once it lands), `…/errors.go`
+- Modify: `go.mod` (`go get github.com/dana-team/capp-backend@main`; import only `pkg/api/...`)
+- Test: `internal/cappbackend/client_test.go`
+
+**Interfaces:**
+- Produces `cappbackend`:
+  - `New(baseURL string, hc *http.Client) *Client`. Every method takes `ctx` and `ports.Caller` first and sends `Authorization: Bearer <caller.Token>`.
+  - `WhoAmI(ctx, token string) (auth.WhoAmIResponse, error)`.
+  - `GetNamespace(ctx, c, cluster, ns) (namespaces.NamespaceItem, error)`; `ListNamespaces(ctx, c, cluster)`.
+  - Capps: `GetCapp`, `CreateCapp(capps.CappRequest)`, `UpdateCapp(name, capps.CappRequest)`, `DeleteCapp`.
+  - Secrets: `GetSecret`, `CreateSecret(secrets.SecretRequest)`, `DeleteSecret`, `SecretNames(ctx, c, cluster, ns) ([]string, error)`.
+  - cfunc: `GetPool`, `CreatePool(cfunc.PoolRequest)`, `GetFunction`, `CreateFunction`, `UpdateFunction`, `DeleteFunction`.
+  - ImageBuilds: `GetImageBuild`, `CreateImageBuild(ImageBuildRequest)`, `UpdateImageBuild(name, ImageBuildUpdateRequest)`.
+  - `type Error struct { Status int; Code, Message string }` parsed from capp-backend's error body; helpers `IsNotFound(err)`, `IsConflict(err)`, `IsUnauthorized(err)`, `IsForbidden(err)`.
+
+- [ ] **Step 1: Write the failing tests** against an `httptest.Server` that records requests:
+  - `TestClient_ForwardsCallerToken`: the server sees `Bearer t-alice` and the exact path `/api/v1/clusters/c1/namespaces/ns1/capps/app`.
+  - `TestClient_ErrorMapping`: 404/409/401/403 bodies → `IsNotFound` … true, and `Error()` includes capp-backend's message, never the token.
+  - `TestClient_EscapesPathSegments`: a name with `/` is escaped, not a new path segment.
+  - `TestWhoAmI_501IsUnsupported`: passthrough mode → error `ErrIdentityUnsupported` ("capp-backend runs in passthrough mode; studio needs openshift or ldap").
+- [ ] **Step 2:** Run `go test ./internal/cappbackend/` → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run → PASS.
+- [ ] **Step 5:** Commit `feat(core): capp-backend client acting as the caller`.
+
+---
+
+### Task 5: HTTP server, identity and namespace access
+
+**Files:**
+- Create: `internal/api/server.go`, `…/auth.go`, `…/errors.go`
+- Modify: `cmd/studio/main.go` (serve)
+- Test: `internal/api/auth_test.go`
+
+**Interfaces:**
+- Consumes: `cappbackend.Client.WhoAmI`, `GetNamespace`.
+- Produces:
+  - `func NewServer(d Deps) *gin.Engine` with `GET /healthz` (200), `GET /readyz` (Store ping), `GET /api/v1/me` → `{username, groups}`.
+  - Middleware `Identity()`: `Authorization: Bearer` required (401 otherwise); calls whoami, cached 60 s by SHA-256 of the token (at most 10 000 entries); puts `ports.Caller` on the context (`CallerFrom(c *gin.Context) ports.Caller`).
+  - `GET /api/v1/clusters` → the configured cluster names; `GET /api/v1/clusters/:cluster/namespaces` → capp-backend's list as the caller (the UI picks a namespace here, spec D10, without calling capp-backend across origins).
+  - Middleware `NamespaceAccess()` for `/api/v1/clusters/:cluster/namespaces/:namespace/*`: the cluster must be in config (404), then `GetNamespace` as the caller, cached 30 s per (token hash, cluster, ns); capp-backend's 401/403/404 are passed through with its message.
+  - Error body everywhere: `{"error": {"code": "...", "message": "..."}}`.
+
+- [ ] **Step 1: Write the failing tests** (fake capp-backend):
+  - `TestIdentity_NoToken401`, `TestIdentity_WhoAmI401Is401`, `TestIdentity_CachesByToken` (two requests, one whoami call), `TestIdentity_PassthroughIs503WithReason`.
+  - `TestNamespaceAccess_ForbiddenPassesThrough` (Review Focus 1): capp-backend says 403 → studio says 403 and the handler never runs.
+  - `TestNamespaceAccess_UnknownCluster404`.
+  - `TestNamespaces_ListedAsCaller`.
+- [ ] **Step 2:** Run `go test ./internal/api/` → FAIL.
+- [ ] **Step 3:** Implement; `main.go` starts the server with graceful shutdown on SIGTERM (30 s).
+- [ ] **Step 4:** Run → PASS.
+- [ ] **Step 5:** Commit `feat(core): API server with capp-backend identity and namespace access`.
+
+---
+
+### Task 6: GitLab GitProvider and AccessSync
+
+**Files:**
+- Create: `internal/adapters/git/gitlab/api.go` (REST), `…/repo.go` (git CLI), `…/gitlab.go` (factory), `internal/adapters/accesssync/namespacegitlab/sync.go`
+- Test: `internal/adapters/git/gitlab/api_test.go`, `…/repo_test.go`, `internal/adapters/accesssync/namespacegitlab/sync_test.go`
+
+**Interfaces:**
+- Produces: `gitlab.New(Options, token string, hc *http.Client) *Provider` implementing `ports.GitProvider`, plus (used by AccessSync, not a port) `GroupMembers(ctx, groupPath) ([]Member, error)`, `SetMember(ctx, groupPath, username string, level int) error`, `RemoveMember(…)`, `UserID(ctx, username) (int, bool, error)`, `ShareGroup(ctx, groupPath, withGroupPath string, level int) error`. Options: `url`, `rootGroup` (default `rcs-apps`), `keepMembers []string`, `groupSharePrefix` (default empty = group bindings are skipped with a warning).
+- Register `git`/`gitlab` and `accessSync`/`namespace-gitlab`.
+- Author email: `<gitlab user id>-<username>@users.noreply.<gitlab host>` (GitLab's private commit email). Committer: `RCS Studio <studio@users.noreply.<host>>`.
+
+- [ ] **Step 1: Write the failing tests.**
+  - API (fake GitLab): `TestEnsureRepo_CreatesNestedGroupsAndProject` (creates `rcs-apps/c1/ns1` level by level with `parent_id`, then project `app`, `created == true`); `TestEnsureRepo_ExistingIsIdempotent` (`created == false`, no POST).
+  - Repo (a real bare repo in a temp dir served over `file://`, the git CLI on PATH): `TestCommit_AuthorAndBase` (author = the user, committer = studio; `ErrBaseMoved` when `base` is stale); `TestReadTree_MissingBranch` → `ErrBranchNotFound`; `TestMerge_CleanFastForwardAndThreeWay`; `TestMerge_ConflictAllowed` (commits the conflict markers, returns `Conflicts == ["a.txt"]`); `TestMerge_ConflictNotAllowed` (`ErrMergeConflict`, nothing pushed — the target branch head is unchanged); `TestCreateBranch_FromMainAndIdempotent`.
+  - Token safety: `TestRepoOps_TokenNeverInArgsOrErrors`: run a failing push with token `SECRET-123`; the returned error text and the recorded argv (wrap exec in a test hook) do not contain it.
+  - AccessSync (fake capp-backend + fake GitLab): `TestSync_KubernetesModeUsers` (namespace `users: [alice, bob]`, group has `alice, carol, studio-bot` with `keepMembers: [studio-bot]` → add bob Developer, remove carol, keep studio-bot); `TestSync_PolicyBindings` (editor → Developer 30, viewer → Reporter 20, group binding skipped with a warning when no prefix); `TestSync_UnknownGitLabUserSkipped`; `TestSync_MembershipUnavailableIsWarning` (`users` nil → no changes, a warning, no error).
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3: Implement.** Repo operations run the `git` CLI in a fresh temp dir per call (removed afterwards). The token reaches git only through the environment: `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.extraHeader`, `GIT_CONFIG_VALUE_0=Authorization: Basic base64(oauth2:<token>)`, plus `GIT_TERMINAL_PROMPT=0`. Errors include git's stderr after replacing the token and its base64 form with `***`. `Merge` = clone, checkout `into`, `git merge --no-ff -m <msg> origin/<from>`; on conflict with `allowConflicts`, `git add -A && git commit` keeps the markers. Ruling: this deviates from spec D3's "go-git", because go-git v5 has no three-way merge.
+- [ ] **Step 4:** Run → PASS. Add GitLab to `docs/deployment.md` §8 (token scope `api` on the root group, `keepMembers`, `groupSharePrefix`, the `git` binary in the image) and note that the cfunc git base URL must cover `<gitlab>/<rootGroup>`.
+- [ ] **Step 5:** Commit `feat(core): GitLab repos via the git CLI, and namespace → GitLab access sync`.
+
+---
+
+### Task 7: Template adapter `ts-react-hono` and template packing
+
+**Files:**
+- Create: `internal/adapters/template/tsreacthono/template.go`, `…/prompt.go`, `scripts/pack-template.mjs`, `internal/adapters/template/tsreacthono/testdata/skeleton/` (a trimmed copy: `rcs-app.yaml`, `Dockerfile`, `package.json`, `package-lock.json`, `AGENTS.md`, `server/app.ts`)
+- Test: `internal/adapters/template/tsreacthono/template_test.go`, `templates/ts-react-hono/test/pack-template.test.ts`
+
+**Interfaces:**
+- Produces: `template`/`ts-react-hono` with options `dir` (the packed template; default `/opt/studio/templates/ts-react-hono`), `npmRegistry`, `baseImage` (both required).
+  - `ID() == "ts-react-hono"`, `Version()` = `spec.template.version` from the packed `rcs-app.yaml`.
+  - `Skeleton(app)`: every file under `dir` except `node_modules/`, `dist/`, `.data/`; sets `metadata.name: <app>` in `rcs-app.yaml` (YAML node edit); rewrites the Dockerfile lines `ARG BASE_IMAGE=…` → `ARG BASE_IMAGE=<baseImage>` and `ARG NPM_REGISTRY` → `ARG NPM_REGISTRY=<npmRegistry>` (error if either line is missing); adds `.npmrc` with `registry=<npmRegistry>`. Refuses a `dir` without `package-lock.json` ("template is not packed; run scripts/pack-template.mjs").
+  - `Checks() == ["typecheck","test","build"]`, `InstallCommand() == "install"`.
+  - `GeneratedPaths() == ["package-lock.json","functions/*/dist/index.js","functions/*/dist/package.json"]`.
+  - `Writable(p)`: error for `scripts/**`, `Dockerfile`, `tsconfig.json`, `web/vite.config.ts`, `server/main.ts`, `server/production.ts`, `server/dev.ts`, `.npmrc`, `package-lock.json`, `functions/*/dist/**` (AGENTS.md rule 1, plus files only the build writes).
+  - `SystemPrompt()`: `AGENTS.md` from `dir`, then the tool rules: work only through tools; call `run_check` before `finish`; `finish` with a one-paragraph summary.
+- `scripts/pack-template.mjs --sdk-version <v> --registry <url> --out <dir>`: copies `templates/ts-react-hono` (without `node_modules`, `dist`, `.data`), sets `"@rcs/sdk": "<v>"`, runs `npm install --package-lock-only --ignore-scripts --registry <url>` in `<dir>`. This is the plan-2 obligation (pin the SDK and generate the lockfile), done once per studio image instead of per app.
+
+- [ ] **Step 1: Write the failing tests.**
+  - Go: `TestSkeleton_RendersNameRegistryAndImage`; `TestSkeleton_UnpackedDirRefused`; `TestSkeleton_DockerfileWithoutArgLineRefused`; `TestWritable` (table: each protected path → error; `web/src/App.tsx`, `functions/x/index.ts`, `rcs-app.yaml` → nil).
+  - Node: `"pack-template copies the template and pins the SDK"`: run the script with `--skip-lock` (a flag that skips only the `npm install` step); the output has no `node_modules`/`dist`, and `package.json` says `"@rcs/sdk": "0.2.0"`. The lockfile step needs a registry with `@rcs/sdk` published, so it is verified in Task 15's image build.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run → PASS. Update `docs/deployment.md` §4.1 (the version rule now happens in the studio image build) and §8 (`npmRegistry`, `baseImage`).
+- [ ] **Step 5:** Commit `feat(core): ts-react-hono template adapter and template packing`.
+
+---
+
+### Task 8: Shared credentials and namespace prerequisites
+
+**Files:**
+- Create: `internal/adapters/credentials/shared/shared.go`, `internal/prereq/prereq.go`, `internal/api/prereq.go`
+- Test: `internal/adapters/credentials/shared/shared_test.go`, `internal/prereq/prereq_test.go`
+
+**Interfaces:**
+- Produces `credentials`/`shared` (options `registry.host`, `registry.username`, `git.username`; secrets from `STUDIO_REGISTRY_PASSWORD`, `STUDIO_GIT_CLONE_TOKEN`): `NamespaceSecrets` → `studio-registry` (`kubernetes.io/dockerconfigjson`, `.dockerconfigjson` for the registry host) and `studio-git` (`kubernetes.io/basic-auth`, `username`/`password`). `Refs() == {Registry: "studio-registry", Git: "studio-git"}`.
+- Produces `prereq.Check(ctx, Caller, cluster, ns) ([]Item, error)` and `prereq.Fix(ctx, Caller, cluster, ns) ([]Item, error)`. `Item{ID, Status, Message string; Fixable bool}`; `Status` `ok|missing|info`. Items: `registry-secret`, `git-secret` (by name via `SecretNames`), `cfunc-pool` (`cfunc.pool`, created with flavor `cfunc.flavor`, `poolSize: 1`), `nfs` (`info`: whether top-level `nfs` is configured; never created), `quota` (`info`: the namespace quota and usage from `GetNamespace`). `Fix` creates only missing fixable items, as the caller; an existing Secret is never overwritten.
+- Routes: `GET /api/v1/clusters/:cluster/namespaces/:namespace/prerequisites`, `POST …/prerequisites/fix`.
+
+- [ ] **Step 1: Write the failing tests:** `TestShared_DockerConfigJSON` (decodes to the host with base64 `user:pass`); `TestCheck_ReportsMissing`; `TestFix_CreatesOnlyMissing` (an existing `studio-git` is not touched; the pool request has `flavor: node`, `poolSize: 1`); `TestFix_ForbiddenIsReturned` (capp-backend 403 on secret create → that item `missing` with capp-backend's message, the others still attempted).
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run → PASS. Update `docs/deployment.md` §6 (the names and types above) and §7 (the override setting: `credentials.driver`).
+- [ ] **Step 5:** Commit `feat(core): shared credential provider and namespace prerequisites`.
+
+---
+
+### Task 9: OpenAI-compatible ModelProvider
+
+**Files:**
+- Create: `internal/adapters/model/openai/openai.go`, `internal/agent/stream.go` (partial `write_file` decoding)
+- Test: `internal/adapters/model/openai/openai_test.go`, `internal/agent/stream_test.go`
+
+**Interfaces:**
+- Produces `model`/`openai`, options `baseURL`, `model` (required), `maxTokens` (default 8192), `temperature` (default 0.2), `timeout` (default 10m); key from `STUDIO_MODEL_API_KEY` (optional: some gateways need none).
+  - `Stream` posts `{model, messages, tools, tool_choice:"auto", stream:true, max_tokens, temperature}` to `<baseURL>/chat/completions`, reads SSE `data:` lines until `[DONE]`, calls the callback per delta, and returns the assembled message (tool-call arguments concatenated per index).
+  - Retries 429/5xx up to 3 times (1 s, 2 s, 4 s) **only before the first streamed byte**. A stream that ends without `[DONE]` or a `finish_reason` → `ErrStreamInterrupted`.
+- Produces `agent.FileStreamer`: `Feed(argsDelta string) (path string, textDelta string)`. It finds `"path":"…"` and then decodes the `"content":"…` JSON string incrementally (escapes, `\uXXXX` including surrogate pairs split across chunks), so the UI sees the file as it is written (spec D7).
+
+- [ ] **Step 1: Write the failing tests:** `TestStream_TextAndToolCalls` (a recorded two-tool-call stream assembles both calls with full arguments); `TestStream_SendsToolsAndAuth`; `TestStream_RetriesBeforeFirstByte` (500, 500, then OK → success, 3 requests); `TestStream_NoRetryAfterFirstByte` + `TestStream_CutMidToolCall` → `ErrStreamInterrupted` (Review Focus 3); `TestFileStreamer` (table: content split at every byte boundary of `"a\"b\\né😀"` reassembles exactly; `content` before `path` still yields the path once known).
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run → PASS. Add the model section to `docs/deployment.md` §8 (endpoint, key env var, that the model must support tool calls with streaming).
+- [ ] **Step 5:** Commit `feat(core): OpenAI-compatible streaming model provider`.
+
+---
+
+### Task 10: Workspace PreviewProvider (workspace Capp + agent client)
+
+**Files:**
+- Create: `internal/adapters/preview/workspacecapp/provider.go`, `…/agentclient.go`
+- Modify: `workspace/Dockerfile`: the agent gets its own `node_modules` (`/opt/agent/node_modules` copied, not a symlink to `/opt/template/node_modules`), because studio now runs `install` in the app (plan 2 deferred minor, now live).
+- Test: `internal/adapters/preview/workspacecapp/provider_test.go`, `…/agentclient_test.go`
+
+**Interfaces:**
+- Produces `preview`/`workspace-capp`, options `image` (required), `size` (default `medium`), `readyTimeout` (default 3m).
+  - `Ensure`: (1) Secret `studio-ws-<app>` with `WORKSPACE_TOKEN` and `RCS_DATA_TOKEN` (32 random bytes, base64url), created if missing, read if present; (2) Capp `studio-ws-<app>` created if missing (never updated while it exists): image, `containerPort: 8080`, `scaleSpec {minReplicas: 1, maxReplicas: 1}`, size, `routeSpec {hostname: <workspaceHostname>, tlsEnabled: true}`, env `WORKSPACE_TOKEN` and `RCS_DATA_TOKEN` via `valueFrom.secretKeyRef`, `RCS_APP_ID`, `RCS_AUTH_MODE=preview`, `RCS_PREVIEW_USER`, `RCS_PREVIEW_GROUPS` (comma-joined); (3) polls `GET https://<host>/_ws/files` with the token every 2 s until 200 or `readyTimeout` (`ErrWorkspaceNotReady`, with the Capp's `Ready` condition message).
+  - `Destroy`: deletes the Capp and the Secret; 404s are fine.
+  - Agent client: plan 2's `/_ws/*` API. `PutTree` sends a gzip tar of the `FileTree` (regular files only, mode 0644, sorted paths). `PreviewLink` returns `https://<host>` + the agent's path. `Logs` reads the SSE stream. Every request has the bearer token and a 30 s timeout, except `Exec` (6 min) and `Logs` (none).
+- Quota or admission errors from capp-backend come back unchanged (status and message), so the UI can show them.
+
+- [ ] **Step 1: Write the failing tests:** `TestEnsure_CreatesSecretThenCapp` (the recorded Capp request has the env above, min = max = 1, TLS hostname; the token is not in plain `value`); `TestEnsure_ReusesExisting` (no POSTs, the token is read back); `TestEnsure_QuotaErrorPassesThrough`; `TestEnsure_TimesOutNotReady`; agent client against a fake agent: `TestPutTree_ValidGzipTar`, `TestExec_ReturnsResult`, `TestPreviewLink_Absolute`, `TestLogs_Lines`.
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement. Rebuild the workspace image and check in a container that `POST /_ws/exec {"command":"install"}` in a packed template keeps `/opt/agent/node_modules/tar` and `http-proxy-3`.
+- [ ] **Step 4:** Run → PASS. Add the workspace settings to `docs/deployment.md` §8 (image, size, `workspaceHostname` DNS and TLS, quota per active session).
+- [ ] **Step 5:** Commit `feat(core): workspace Capp preview provider and agent client`.
+
+---
+
+### Task 11: Agent loop and tools
+
+**Files:**
+- Create: `internal/agent/agent.go`, `…/tools.go`, `…/paths.go`, `…/prompt.go`
+- Test: `internal/agent/agent_test.go`, `…/tools_test.go`, `…/paths_test.go`
+
+**Interfaces:**
+- Consumes: `ports.ModelProvider`, `ports.WorkspaceAgent`, `ports.Template`, `manifest.Parse/AddEntity/AddFunction`, `FileStreamer`.
+- Produces:
+  - `type Files interface { Tree() FileTree; Write(path string, data []byte) error; Delete(path string) error }` (the session's draft tree plus its overlay; Task 12 implements it over the Store).
+  - `type Emit func(eventType string, data any, persist bool)`.
+  - `type Round struct { Request string; History []ports.Message }`.
+  - `func Run(ctx context.Context, d Deps, r Round, files Files, emit Emit) (Result, error)`; `Result{Summary string; Changed bool}`. Error kinds: `ErrStepLimit`, `ErrChecksFailed` (with the last outputs), `ErrModel` (wraps the provider error).
+  - `func CleanPath(p string) (string, error)`: rejects empty, absolute, `\`, control characters, `..` segments, any `.git` or `node_modules` segment, top-level `dist/`, `.data/`, longer than 512 bytes; strips a leading `./`.
+  - Tools (JSON Schemas in `tools.go`): `list_files {}`; `read_file {path}` (max 256 KiB returned, larger → truncated with a note); `write_file {path, content}` (max 1 MiB; `CleanPath` then `Template.Writable`; writes `Files` then `WorkspaceAgent.PutFile`); `delete_file {path}`; `run_check {check}` (`check` ∈ `Template.Checks()`, output tail 16 KiB to the model); `add_entity {name, fields}`; `add_function {name, triggers}` (both edit `rcs-app.yaml` through `manifest.Add*`, then write it like `write_file`); `finish {summary}`.
+  - Loop: system prompt = `Template.SystemPrompt()` + the file list + `rcs-app.yaml`; then `History` (earlier rounds as user request / assistant summary pairs, last `historyRounds`); then the request. Each model turn's tool calls run in order; each result goes back as a `tool` message; a bad call returns `{"error": "..."}` to the model, never aborts the round. On `finish`: if `package.json` changed this round, run `InstallCommand()` first; run every check in order, stopping at the first failure; parse `rcs-app.yaml`. All pass → read every `GeneratedPaths()` match from the workspace into `Files` and return. Otherwise the failures are the `finish` result and the loop continues, up to `maxCheckAttempts` finishes. More than `maxSteps` tool calls → `ErrStepLimit`. A model turn with no tool calls gets one reminder ("use tools; call finish when done"); a second → `ErrStepLimit`.
+  - Events: `model.text` (transient), `tool.call {id, name, path?}`, `file.streaming {path, delta}` (transient), `file.written {path, bytes}`, `file.deleted {path}`, `check.started {name}`, `check.finished {name, exitCode, timedOut, outputTail}`, `tool.error {name, message}`.
+
+- [ ] **Step 1: Write the failing tests** with a scripted fake model (a queue of responses) and a fake workspace agent:
+  - `TestCleanPath` (table; Review Focus 2): `../x`, `a/../../x`, `/etc/passwd`, `a\b`, `.git/config`, `x/.git/y`, `node_modules/x`, `dist/x`, `a\x00b` → error; `./web/a.tsx` → `web/a.tsx`.
+  - `TestWriteFile_HostileArgsRejected` (Review Focus 2): each bad path, `Dockerfile`, `scripts/x`, `functions/a/dist/index.js`, and a 2 MiB content → the next model message contains a tool error; `Files` and the fake agent saw no write.
+  - `TestRun_HappyPath`: write, run_check, finish → checks run in order, generated paths read back, `Result.Changed`.
+  - `TestRun_InstallWhenPackageJSONChanged`.
+  - `TestRun_ChecksFailThenFix`: first finish fails typecheck, model writes a fix, second finish passes.
+  - `TestRun_ChecksNeverPass` → `ErrChecksFailed` after 3 finishes (Review Focus 3).
+  - `TestRun_NeverFinishes` → `ErrStepLimit` (Review Focus 3).
+  - `TestRun_StreamInterrupted` → `ErrModel` wrapping `ErrStreamInterrupted`, `Files` keeps the writes made before.
+  - `TestRun_InvalidManifestBlocksFinish`.
+  - `TestAddEntity_InvalidLeavesManifest`.
+- [ ] **Step 2:** Run `go test ./internal/agent/` → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run → PASS. Add the `agent` settings to `docs/deployment.md` §8.
+- [ ] **Step 5:** Commit `feat(core): agent loop with template tools and bounded checks`.
+
+---
+
+### Task 12: Sessions, rounds, event stream and the app/session API
+
+**Files:**
+- Create: `internal/session/service.go`, `…/files.go` (`agent.Files` over git tree + Store overlay), `…/events.go` (fan-out bus), `internal/api/apps.go`, `internal/api/sessions.go`
+- Modify: `cmd/studio/main.go` (wire every port through the registry)
+- Test: `internal/session/service_test.go`, `internal/api/sessions_test.go`
+
+**Interfaces:**
+- Produces `session.Service` (all methods take `ctx, ports.Caller` first):
+  - `CreateApp(cluster, ns, name string) (ports.App, error)`: name must match the manifest pattern, must not start with `studio-`, and the rendered `appHostname` and `workspaceHostname` must have every DNS label ≤ 63 (400 otherwise); 409 if the Store has it. `EnsureRepo`; if created, or `main` is missing, commit `Template.Skeleton(name)` to `main` as the caller, then `CreateBranch(studio/draft, from: main)`; if the repo already had a `main` with an `rcs-app.yaml`, adopt it as is. Then `AccessSync.Sync` (a failure or warnings become part of the response, never fail creation). Then `Store.CreateApp`.
+  - `StartSession(appID) (ports.Session, bool /*reattached*/, error)`: the caller's own active session for the app is returned with `true`. Otherwise `AcquireLock` (TTL 2 min) → 409 `{owner, expiresAt}` when held; `Merge(main → studio/draft, allowConflicts: true)`; `PreviewProvider.Ensure`; `PutTree(draft tree + overlay)`; status `active`. With merge conflicts: event `session.conflict {files}` and an automatic first round with the request "Resolve the git merge conflict markers in: <files>".
+  - `SendMessage(sessionID, text) (int /*round*/, error)`: owner only (else `ErrNotFound`); `StartRound` (409 when one is running); runs the round in a goroutine with a context that keeps the caller's token, is cancelled by `Cancel`, and is not tied to the HTTP request. Before running: `Ensure` the workspace and re-upload the tree if `ListFiles` lacks `rcs-app.yaml` (crash rebuild, spec D6). After `agent.Run` succeeds with changes: `Commit(studio/draft, base: session.DraftHead, overlay)` with message `studio: <first line of the request, ≤ 72 chars>` + blank line + request + summary; push; `ClearOverlay`; update `DraftHead`; event `round.committed {round, sha}`. Any failure: event `round.failed {round, reason}` (`reason` ∈ `step_limit, checks_failed, model_error, auth_expired, draft_moved, workspace_error, cancelled`), the overlay is kept. A capp-backend 401 anywhere in the round → `auth_expired`.
+  - `Cancel`, `Heartbeat` (renews the lock and `LastSeen`), `EndSession` (cancels a running round, `Destroy`s the workspace, releases the lock, status `ended`), `PreviewLink` (a fresh one-time link per call: needed for a new tab, plan 2 Task 9 ruling), `Files(sessionID)` and `File(sessionID, path)`.
+  - `Subscribe(sessionID string, after int64) (<-chan ports.Event, func())`: replays persisted events after `after` from the Store, then live ones; transient events have `Seq == 0`. Slow subscribers are dropped (buffer 256), never block the round.
+  - The workspace's `/_ws/logs` lines are forwarded as transient `preview.log {line}` while the session is active.
+- Produces routes:
+  - `GET|POST /api/v1/clusters/:cluster/namespaces/:namespace/apps`, `GET …/apps/:app`, `POST …/apps/:app/sessions` (201 new, 200 reattached, 409 locked).
+  - `GET|DELETE /api/v1/sessions/:id`, `POST …/messages {text}` (202 `{round}`, 409 running), `POST …/cancel`, `POST …/heartbeat`, `GET …/events` (SSE: `id: <seq>` on persisted events, resumes from `Last-Event-ID` or `?after=`; heartbeat comment every 15 s; plan 4's UI reads it with `fetch`, because `EventSource` cannot send `Authorization`), `GET …/files`, `GET …/files/*path`, `POST …/preview-link` → `{url}`.
+  - Session routes return 404 unless the caller owns the session (Review Focus 1).
+
+- [ ] **Step 1: Write the failing tests** with in-memory fakes of every port (put them in `internal/ports/portstest`, reused by Task 14) and the real SQLite store:
+  - `TestCreateApp_SkeletonOnMainAndDraft`; `TestCreateApp_AdoptsExistingRepo`; `TestCreateApp_NameRules` (`studio-x`, `Bad`, too-long hostname label → 400); `TestCreateApp_AccessSyncFailureIsWarning`.
+  - `TestStartSession_LockedByOther409` / `TestStartSession_ReattachSameUser` / `TestStartSession_TakeoverAfterExpiry` (Review Focus 4).
+  - `TestStartSession_ConflictStartsResolveRound`.
+  - `TestRound_CommitsAsCallerAndClearsOverlay`; `TestRound_FailureKeepsOverlay` (Review Focus 3); `TestRound_AuthExpired` (fake backend returns 401 mid-round → `round.failed` reason `auth_expired`); `TestRound_DraftMoved`; `TestRound_RebuildsCrashedWorkspace` (fake agent reports an empty tree → tree re-uploaded with the overlay); `TestSendMessage_ConcurrentOneWins` (Review Focus 4).
+  - API: `TestSessionRoutes_OtherUser404` for every session route (Review Focus 1); `TestEvents_ResumeFromLastEventID`; `TestEvents_LiveAfterReplay`.
+- [ ] **Step 2:** Run `go test ./internal/session/ ./internal/api/` → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run the full Go suite → PASS.
+- [ ] **Step 5:** Commit `feat(core): sessions, rounds, event stream and the app and session API`.
+
+---
+
+### Task 13: SDK reads the runtime Secret Fission mounts for functions
+
+Fission functions get no environment variables of their own (cfunc's `FunctionRequest` has `secretVolumes`, not `env`), and Fission mounts a function's Secret at `/secrets/<namespace>/<secret>/<key>`. Functions therefore read their settings from the runtime Secret `studio-rt-<app>`.
+
+**Files:**
+- Modify: `sdk/src/data/env.ts`, `sdk/package.json` (version `0.2.0`), `docs/deployment.md` §8.1 (functions row: "from the files of `/secrets/<namespace>/studio-rt-<app>/`").
+- Test: `sdk/test/data-env.test.ts`, `templates/ts-react-hono/test/build-functions.test.ts`
+
+**Interfaces:**
+- Produces `export function mountedEnv(appName: string, root = process.env.RCS_SECRETS_ROOT ?? "/secrets"): Record<string, string>`: reads every file in `<root>/*/studio-rt-<appName>/` (exactly one match, else `{}` when none and an error naming the matches when more than one); keys are file names. `dataFromEnv` uses `{ ...mountedEnv(manifest.metadata.name), ...env }` (real env wins).
+- The runtime Secret keys (Task 14 writes them): `RCS_DATA_PROVIDER=http`, `RCS_DATA_URL`, `RCS_DATA_TOKEN`, `RCS_APP_ID`.
+
+- [ ] **Step 1: Write the failing tests:** `"reads the mounted runtime secret"` (temp root `ns1/studio-rt-app/RCS_DATA_URL` …); `"real env wins over files"`; `"no mount gives {}"`; `"two namespaces with the same app is an error"`; the build test `"data function bundle stays under 64 KiB and never loads node:sqlite"` still passes.
+- [ ] **Step 2:** Run `npm test -w sdk` → FAIL.
+- [ ] **Step 3:** Implement with `node:fs` sync calls.
+- [ ] **Step 4:** Run root `npm test` and `npm run typecheck` → PASS.
+- [ ] **Step 5:** Commit `feat(sdk): functions read the runtime secret Fission mounts`.
+
+---
+
+### Task 14: Builder (ImageBuild), Runtime (Capp + functions) and publish
+
+**Files:**
+- Create: `internal/adapters/builder/imagebuild/imagebuild.go`, `internal/adapters/runtime/capp/runtime.go`, `internal/adapters/appauth/broker/broker.go`, `internal/session/publish.go`, `internal/api/publish.go`
+- Test: `internal/adapters/builder/imagebuild/imagebuild_test.go`, `internal/adapters/runtime/capp/runtime_test.go`, `internal/session/publish_test.go`
+
+**Interfaces:**
+- `builder`/`imagebuild`: `Ensure` = `CreateImageBuild` (name `<app>`, `gitUrl`, `revision`, `cloneSecret`, `buildFileMode: "Present"`, `outputImage`, `pushSecret`); on 409, `UpdateImageBuild` with the same spec (a new `revision` triggers the build, spec D9). `Status` maps the response's `phase`, `message`, `latestImage`.
+- `appAuth`/`broker`: `AppEnv` → `RCS_AUTH_ISSUER=<publicURL>`, `RCS_AUTH_JWKS_URL=<publicURL>/.well-known/jwks.json`, `RCS_AUTH_LOGIN_URL=<publicURL>/app-login` (plan 4 serves these).
+- `runtime`/`capp`, option `size` (default `small`); uses the top-level `nfs` (required for publishing) and `cfunc.pool`:
+  - Runtime Secret `studio-rt-<app>`: created once with `RCS_DATA_PROVIDER=http`, `RCS_DATA_URL=http://<app>.<namespace>.svc.cluster.local/_rcs/data`, `RCS_DATA_TOKEN` (32 random bytes, base64url), `RCS_APP_ID`; **never regenerated** when it exists.
+  - Capp `<app>` (create, or full update on 409/existing): `containerName: app`, `imageUpdate {repository: <image without tag>, credentialsSecretRef: studio-registry, tag: latest}`, `containerPort` = `spec.service.port`, size = `spec.service.size` or the default, `scaleSpec.maxReplicas: 1` (SQLite has one writer, spec D8), env = `spec.service.env` + `RCS_APP_ID`, `RCS_DATA_PROVIDER=sqlite`, `RCS_DATA_SQLITE_PATH=/data/app.db`, `RCS_DATA_TOKEN` via `secretKeyRef`, `RCS_AUTH_MODE=broker` + `AppAuthProvider.AppEnv` (`spec.auth.enabled: false` → error "generated apps always require login": anonymous apps are a spec non-goal); a `spec.service.env` name starting with `RCS_` or equal to `PORT` → error (Knative sets `PORT` from `containerPort`); `nfsVolumes [{name: data, server, path: <exportPath>/<cluster>/<namespace>/<app>, capacity}]`, `volumeMounts [{data, /data}]`, `routeSpec {hostname: <appHostname>, tlsEnabled: true}`, `imagePullSecrets [studio-registry]`.
+  - Functions: each manifest function → `<app>-<fn>` (create, or update when it exists): pool `cfunc.pool`, `source {url: <repo clone URL>, ref: <revision>, path: functions/<fn>/dist/index.js, build: false}`, `secretVolumes [{secretName: studio-rt-<app>}]`, triggers `http` → `{name: http-<i>, type: http, path, methods: [method]}`, `cron` → `{name: cron-<i>, type: cron, schedule}`. Names in `PreviousFunctions` and not in the manifest are deleted. Returns the deployed names.
+  - `Status`: `GetCapp` → `Ready` and `ImageUpdateResolved` condition statuses, `status.imageUpdate.resolvedDigest`.
+- `session.Service`:
+  - `Publish(appID) (ports.Publish, error)`: no running round for the app (409); prerequisites `registry-secret`, `git-secret`, `cfunc-pool` (only if the manifest has functions) must be `ok` (412 with the missing items); `Merge(studio/draft → main, allowConflicts: false)` (`ErrMergeConflict` → 409 "main changed outside studio; start a session to merge it", nothing pushed); read `main`'s `rcs-app.yaml`; `Builder.Ensure`; `Runtime.Apply`; `SetAppFunctions`; Store publish with phase `building`.
+  - `Sync(appID)`: the same without the merge (revision = `main` head).
+  - `PublishStatus(appID, id)`: phase `building` until the build is `Succeeded` (`Failed` → `failed` with its message); then `deploying` until the Capp is `Ready` and `ImageUpdateResolved` with `resolvedDigest` equal to the digest in `latestImage`; then `live`. Each call updates the Store.
+- Routes: `POST …/apps/:app/publish` (202), `POST …/apps/:app/sync` (202), `GET …/apps/:app/publishes`, `GET …/apps/:app/publishes/:id`.
+
+- [ ] **Step 1: Write the failing tests** (Review Focus 5 throughout):
+  - Builder: `TestEnsure_CreateThenUpdateOn409`.
+  - Runtime: `TestApply_FirstPublishCreatesAll` (the recorded Capp and function requests match the spec above, including `maxReplicas: 1`, `build: false`, the secret volume); `TestApply_SecondPublishUpdatesNotDuplicates`; `TestApply_RuntimeSecretNeverRegenerated`; `TestApply_RemovedFunctionDeleted`; `TestApply_ReservedEnvRejected`; `TestApply_AuthDisabledRejected`.
+  - Publish: `TestPublish_MergesAndBuildsAtMainHead`; `TestPublish_MainConflict409NothingPushed`; `TestPublish_MissingPrereqs412`; `TestPublish_DuringRound409`; `TestPublishStatus_Phases` (building → deploying → live; a failed build → failed).
+- [ ] **Step 2:** Run → FAIL.
+- [ ] **Step 3:** Implement.
+- [ ] **Step 4:** Run the full Go suite and root `npm test` → PASS. Update `docs/deployment.md` §5.4 (the NFS path per app), §8 (runtime and builder settings, `registry`, `appHostname` DNS and TLS) and §8.1 (the main Capp column as implemented).
+- [ ] **Step 5:** Commit `feat(core): ImageBuild builder, Capp and cfunc runtime, and publish`.
+
+---
+
+### Task 15: Studio image, Helm chart, deployment guide and end-to-end checks
+
+**Files:**
+- Create: `Dockerfile` (repo root; stages: `golang` build with `CGO_ENABLED=0`; `node` stage running `scripts/pack-template.mjs` with build args `SDK_VERSION` and `NPM_REGISTRY`; final stage `FROM ${RUNTIME_IMAGE}` (default `alpine:3.22`) with `git` and `ca-certificates`, user 65532, the binary at `/usr/local/bin/studio`, the packed template at `/opt/studio/templates/ts-react-hono`), `deploy/helm/studio/` (`Chart.yaml`, `values.yaml`, templates: ConfigMap from `.Values.config`, Deployment or Capp per `deployAs` (`Deployment` default), Service, PVC (`persistence.enabled`, RWO; Capp mode uses an NFS volume and `journalMode: delete`), env from `existingSecret` keys `STUDIO_MODEL_API_KEY`, `STUDIO_GITLAB_TOKEN`, `STUDIO_REGISTRY_PASSWORD`, `STUDIO_GIT_CLONE_TOKEN`; `replicas` fixed at 1 with a comment citing spec D12).
+- Modify: `.dockerignore`, `docs/deployment.md` (§1 table: studio API now exists; §3 images and Go module mirroring; §4 "Studio image"; §8 complete with an annotated `values.yaml`; §9 end-to-end checks; §10 new troubleshooting rows), `README.md`.
+- Test: `helm lint` and `helm template` output checks; a local end-to-end smoke run.
+
+- [ ] **Step 1: Write the failing check:** `scripts/check-helm.sh` asserts that `helm template deploy/helm/studio --set config.publicURL=x …` renders one Deployment with `replicas: 1`, the four secret env vars from `existingSecret`, the PVC, and that `--set deployAs=Capp` renders a Capp and no Deployment. Run it → FAIL (no chart).
+- [ ] **Step 2:** Implement the Dockerfile and the chart; run `scripts/check-helm.sh` and `helm lint` → PASS. Build the image with `docker.exe build` (with a reachable registry for `NPM_REGISTRY` and a published `SDK_VERSION`, or `--build-arg PACK_SKIP_LOCK=1` for a local build only) and run `studio --config config/studio.example.yaml` → `/healthz` 200.
+- [ ] **Step 3: Write the end-to-end procedure** in §9, for a real cluster (no cluster is available here, so each line is marked "to verify on first deployment"): create an app, start a session, send "add a Ticket entity with a list page", see the round commit on `studio/draft`, open the preview link (HMR works through the agent's proxy — plan 2 carried this check), publish, watch phases to `live`. Also the two checks plan 2 left for a real Fission: does the router strip the function's route prefix from `request.path`, and does it strip `X-Fission-Timer-Name` from outside HTTP calls. Mark them "to verify on first deployment" with the commands to run.
+- [ ] **Step 4:** Run the full Go suite, root `npm test`, `npm run typecheck`, `scripts/check-helm.sh` → PASS.
+- [ ] **Step 5:** Commit `feat(deploy): studio image, Helm chart and deployment guide`.
+
+---
+
+## Rulings made while planning
+
+- **git CLI instead of go-git** (Task 6): go-git v5 cannot do a three-way merge, which session start and publish need. The `git` binary goes into the studio image. *Cost if wrong:* one more binary to mirror; none functionally.
+- **The template is packed once per studio image** (Task 7): `@rcs/sdk` is pinned and `package-lock.json` generated against the mirror at image build time, so studio needs no npm at runtime and every new app gets the same lockfile. *Cost if wrong:* an SDK upgrade needs a new studio image; that is also the version rule plan 2 wrote.
+- **Build-time mirrors are baked into each app's Dockerfile** (`ARG` defaults) and `.npmrc` at repo creation (Task 7), because the ImageBuild API has no build-args field. They are visible in git and an engineer can change them. *Cost if wrong:* a mirror move needs a one-line edit per app.
+- **Functions read their settings from the mounted runtime Secret** (Task 13): cfunc functions have no env. The SDK convention is `/secrets/*/studio-rt-<app>/`. *Cost if wrong:* if Fission's mount path differs on the target version, functions fail to reach data; `RCS_SECRETS_ROOT` overrides the root.
+- **Fixed names with a reserved `studio-` prefix** for everything studio owns in a namespace; app names may not start with `studio-`. One active session per app means one workspace name per app.
+- **Access sync at app creation runs as the user and may find membership unavailable** (a user who cannot read the RoleBinding): it then warns and leaves the periodic job (plan 4, service credential) to finish it.
+- **Group bindings** (backend-policy mode) are synced only as GitLab group shares with a configured path prefix; with no prefix they are reported as skipped. GitLab has no generic way to add an LDAP group as a member.
+- **Publish tracking is on demand** in plan 3 (`GET …/publishes/:id` refreshes the phase as the caller). Plan 4's background function tracks publishes nobody is watching.
+- **Published apps need plan 4's broker to log in**: plan 3 sets the broker env (`appAuth`/`broker`), but `/app-login` and the JWKS are plan 4. Until then a published app redirects to a page that does not exist yet.
