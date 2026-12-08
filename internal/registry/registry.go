@@ -11,15 +11,17 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/dana-team/studio/internal/cappbackend"
 	"github.com/dana-team/studio/internal/config"
 	"github.com/dana-team/studio/internal/ports"
 )
 
 // Deps is what a factory may use besides its own options.
 type Deps struct {
-	Config *config.Config
-	Log    *slog.Logger
-	Git    ports.GitProvider
+	Config  *config.Config
+	Backend *cappbackend.Client
+	Log     *slog.Logger
+	Git     ports.GitProvider
 }
 
 type factory func(Deps, yaml.Node) (any, error)

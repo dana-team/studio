@@ -161,15 +161,15 @@
   - ImageBuilds: `GetImageBuild`, `CreateImageBuild(ImageBuildRequest)`, `UpdateImageBuild(name, ImageBuildUpdateRequest)`.
   - `type Error struct { Status int; Code, Message string }` parsed from capp-backend's error body; helpers `IsNotFound(err)`, `IsConflict(err)`, `IsUnauthorized(err)`, `IsForbidden(err)`.
 
-- [ ] **Step 1: Write the failing tests** against an `httptest.Server` that records requests:
+- [x] **Step 1: Write the failing tests** against an `httptest.Server` that records requests:
   - `TestClient_ForwardsCallerToken`: the server sees `Bearer t-alice` and the exact path `/api/v1/clusters/c1/namespaces/ns1/capps/app`.
   - `TestClient_ErrorMapping`: 404/409/401/403 bodies → `IsNotFound` … true, and `Error()` includes capp-backend's message, never the token.
   - `TestClient_EscapesPathSegments`: a name with `/` is escaped, not a new path segment.
   - `TestWhoAmI_501IsUnsupported`: passthrough mode → error `ErrIdentityUnsupported` ("capp-backend runs in passthrough mode; studio needs openshift or ldap").
-- [ ] **Step 2:** Run `go test ./internal/cappbackend/` → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run → PASS.
-- [ ] **Step 5:** Commit `feat(core): capp-backend client acting as the caller`.
+- [x] **Step 2:** Run `go test ./internal/cappbackend/` → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run → PASS.
+- [x] **Step 5:** Commit `feat(core): capp-backend client acting as the caller`.
 
 ---
 
