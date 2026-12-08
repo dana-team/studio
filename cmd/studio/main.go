@@ -19,6 +19,7 @@ import (
 	"github.com/dana-team/studio/internal/cappbackend"
 	"github.com/dana-team/studio/internal/config"
 	"github.com/dana-team/studio/internal/ports"
+	"github.com/dana-team/studio/internal/prereq"
 	"github.com/dana-team/studio/internal/registry"
 )
 
@@ -47,9 +48,14 @@ func run(path string, log *slog.Logger) error {
 		return err
 	}
 	defer store.Close()
+	creds, err := registry.Build[ports.CredentialProvider]("credentials", cfg.Credentials.Driver, deps, cfg.Credentials.Options)
+	if err != nil {
+		return err
+	}
 
 	gin.SetMode(gin.ReleaseMode)
 	srv := api.NewServer(api.Deps{Config: cfg, Backend: deps.Backend, Store: store, Log: log})
+	api.RegisterPrereq(srv, prereq.New(deps.Backend, creds, cfg))
 	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

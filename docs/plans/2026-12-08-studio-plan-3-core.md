@@ -268,11 +268,11 @@
 - Produces `prereq.Check(ctx, Caller, cluster, ns) ([]Item, error)` and `prereq.Fix(ctx, Caller, cluster, ns) ([]Item, error)`. `Item{ID, Status, Message string; Fixable bool}`; `Status` `ok|missing|info`. Items: `registry-secret`, `git-secret` (by name via `SecretNames`), `cfunc-pool` (`cfunc.pool`, created with flavor `cfunc.flavor`, `poolSize: 1`), `nfs` (`info`: whether top-level `nfs` is configured; never created), `quota` (`info`: the namespace quota and usage from `GetNamespace`). `Fix` creates only missing fixable items, as the caller; an existing Secret is never overwritten.
 - Routes: `GET /api/v1/clusters/:cluster/namespaces/:namespace/prerequisites`, `POST …/prerequisites/fix`.
 
-- [ ] **Step 1: Write the failing tests:** `TestShared_DockerConfigJSON` (decodes to the host with base64 `user:pass`); `TestCheck_ReportsMissing`; `TestFix_CreatesOnlyMissing` (an existing `studio-git` is not touched; the pool request has `flavor: node`, `poolSize: 1`); `TestFix_ForbiddenIsReturned` (capp-backend 403 on secret create → that item `missing` with capp-backend's message, the others still attempted).
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run → PASS. Update `docs/deployment.md` §6 (the names and types above) and §7 (the override setting: `credentials.driver`).
-- [ ] **Step 5:** Commit `feat(core): shared credential provider and namespace prerequisites`.
+- [x] **Step 1: Write the failing tests:** `TestShared_DockerConfigJSON` (decodes to the host with base64 `user:pass`); `TestCheck_ReportsMissing`; `TestFix_CreatesOnlyMissing` (an existing `studio-git` is not touched; the pool request has `flavor: node`, `poolSize: 1`); `TestFix_ForbiddenIsReturned` (capp-backend 403 on secret create → that item `missing` with capp-backend's message, the others still attempted).
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run → PASS. Update `docs/deployment.md` §6 (the names and types above) and §7 (the override setting: `credentials.driver`).
+- [x] **Step 5:** Commit `feat(core): shared credential provider and namespace prerequisites`.
 
 ---
 

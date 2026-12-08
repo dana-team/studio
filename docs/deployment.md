@@ -296,16 +296,26 @@ If an app logs `database is locked`, see §10.
 
 ## 6. Per-namespace prerequisites
 
-Generated apps go into namespaces that already exist. On first use, studio checks each namespace for the following and offers to create what is missing, as the user, through capp-backend. That flow is plan 3.
+Generated apps go into namespaces that already exist. Studio checks each namespace and offers to create what is missing, **as the user**, through capp-backend:
 
-| Item | Purpose | Created from |
-|---|---|---|
-| registry `kubernetes.io/dockerconfigjson` Secret | ImageBuild push, Capp `imageUpdate` tag lookup | the shared registry robot (§7) |
-| git clone Secret | ImageBuild clones the app repo | the shared GitLab credential (§7) |
-| image pull secret, or ServiceAccount `imagePullSecrets` | the Capp pulls its image (the `imageUpdate` Secret is never used for pulls) | the registry robot |
-| cfunc pool with the `node` flavor | app functions | capp-backend `cfunc/pools` |
-| NFS reachability | app data | checked, not created |
-| quota headroom | the workspace Capp (`minScale: 1` while editing) and the app | the namespace's quota |
+- `GET /api/v1/clusters/<cluster>/namespaces/<ns>/prerequisites` lists the items below with `status` `ok`, `missing` or `info`, and whether studio can fix it.
+- `POST …/prerequisites/fix` creates only the missing fixable items. An existing Secret is never overwritten, and one failure (for example a 403 because the user may not create Secrets there) does not stop the others; the item shows capp-backend's message.
+
+| Item (`id`) | Created by studio | What it is | Used for |
+|---|---|---|---|
+| `registry-secret` | yes | Secret `studio-registry`, type `kubernetes.io/dockerconfigjson`, key `.dockerconfigjson` for the registry host | ImageBuild push, Capp `imageUpdate` tag lookup |
+| `git-secret` | yes | Secret `studio-git`, type `kubernetes.io/basic-auth`, keys `username`/`password` | ImageBuild clones the app repo |
+| `cfunc-pool` | yes | cfunc pool `cfunc.pool` (default `studio-node`) with flavor `cfunc.flavor` (default `node`), `poolSize: 1` | app functions |
+| `nfs` | no (`info`) | whether studio's top-level `nfs` is configured | app data; publishing needs it |
+| `quota` | no (`info`) | the namespace quota and its usage | the workspace Capp (`minScale: 1` while editing) and the app |
+
+Not checked: the Capp's **image pull** credential. The `imageUpdate` Secret is never used for pulls, so the namespace's default ServiceAccount needs `imagePullSecrets: [studio-registry]` (or a cluster-wide pull credential for the registry). Set it once per namespace:
+
+```bash
+kubectl -n <ns> patch serviceaccount default -p '{"imagePullSecrets":[{"name":"studio-registry"}]}'
+```
+
+The user who runs the fix needs, in capp-backend: create Secrets and cfunc pools in the namespace (an editor in backend-policy mode). Creating a pool may also label the namespace for Fission when capp-backend's `resources.cfunc.onboardNamespaces` is on.
 
 ---
 
@@ -313,15 +323,26 @@ Generated apps go into namespaces that already exist. On first use, studio check
 
 | Credential | Scopes | Used for | Stored in |
 |---|---|---|---|
-| Registry robot account | push and pull under `rcs-apps/` | ImageBuild push, imageUpdate lookup, pulls | copied into each namespace that uses studio (§6) |
-| GitLab token (studio) | `api` on the `rcs-apps` top-level group: create groups and projects, manage members, push | creating repos, pushing generated code, access sync | studio's Secret (plan 3) |
+| Registry robot account | push and pull under `rcs-apps/` | ImageBuild push, imageUpdate lookup, pulls | studio env `STUDIO_REGISTRY_PASSWORD`, `credentials.options.registry.{host,username}`; copied into Secret `studio-registry` in each namespace (§6) |
+| GitLab token (studio) | `api`, Owner of the `rcs-apps` top-level group: create groups and projects, manage members, push | creating repos, pushing generated code, access sync | studio env `STUDIO_GITLAB_TOKEN` (§8.3) |
+| GitLab clone credential (builds) | `read_repository` on `rcs-apps` | ImageBuild clones the app repo | studio env `STUDIO_GIT_CLONE_TOKEN`, username `credentials.options.git.username`; copied into Secret `studio-git` in each namespace (§6) |
 | GitLab token (cfunc) | read on every `rcs-apps` repo | cfunc clones function code | capp-backend `secret.cfuncGitToken` |
-| Model API key | the coding model | the studio agent | studio's Secret (plan 3) |
+| Model API key | the coding model | the studio agent | studio env `STUDIO_MODEL_API_KEY` |
 | Login broker signing key | Ed25519 | tokens for generated apps | plan 4 |
 
 > **Risk (accepted for the POC):** studio's `shared` CredentialProvider copies **one** registry robot and **one** GitLab credential into every namespace that uses studio. Anyone who can create an ImageBuild or read Secrets in one of those namespaces can therefore push over another team's image, or clone another namespace's repository through a build.
 >
-> **Override:** write another `CredentialProvider` adapter in studio's Go core, e.g. one registry robot per namespace or one GitLab deploy token per group, and select it in studio's configuration. Nothing else changes (plan 3 documents the setting).
+> **Override:** write another `CredentialProvider` adapter in studio's Go core (`internal/ports.CredentialProvider`: `NamespaceSecrets(ctx, cluster, namespace)` and `Refs()`), e.g. one registry robot per namespace or one GitLab deploy token per group, register it, and select it with `credentials.driver` in studio's configuration. Nothing else changes. The POC adapter is:
+>
+> ```yaml
+> credentials:
+>   driver: shared
+>   options:
+>     registry: { host: registry.example.com, username: studio-robot }   # password: STUDIO_REGISTRY_PASSWORD
+>     git: { username: studio-clone }                                    # token: STUDIO_GIT_CLONE_TOKEN
+> ```
+>
+> Rotating a shared credential: update studio's Secret and restart studio, then delete `studio-registry` / `studio-git` in each namespace and run the fix again (studio never overwrites an existing Secret).
 
 ---
 

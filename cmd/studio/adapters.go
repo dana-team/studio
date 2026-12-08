@@ -5,6 +5,7 @@ package main
 
 import (
 	_ "github.com/dana-team/studio/internal/adapters/accesssync/namespacegitlab"
+	_ "github.com/dana-team/studio/internal/adapters/credentials/shared"
 	_ "github.com/dana-team/studio/internal/adapters/git/gitlab"
 	_ "github.com/dana-team/studio/internal/adapters/store/sqlite"
 	_ "github.com/dana-team/studio/internal/adapters/template/tsreacthono"
