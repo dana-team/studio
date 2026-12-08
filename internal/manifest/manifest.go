@@ -219,10 +219,37 @@ func AddFunction(src []byte, f Function) ([]byte, error) {
 	return appendTo(src, "functions", f)
 }
 
-func appendTo(src []byte, key string, item any) ([]byte, error) {
+// SetName sets metadata.name, under the same rules.
+func SetName(src []byte, name string) ([]byte, error) {
+	root, err := parseNode(src)
+	if err != nil {
+		return nil, err
+	}
+	md := mapValue(root.Content[0], "metadata")
+	if md == nil {
+		return nil, &ValidationError{Issues: []string{"rcs-app.yaml has no metadata"}}
+	}
+	n := mapValue(md, "name")
+	if n == nil {
+		n = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str"}
+		md.Content = append(md.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "name"}, n)
+	}
+	n.Value, n.Tag, n.Style = name, "!!str", 0
+	return encodeValid(root)
+}
+
+func parseNode(src []byte) (*yaml.Node, error) {
 	var root yaml.Node
 	if err := yaml.Unmarshal(src, &root); err != nil || len(root.Content) == 0 {
 		return nil, &ValidationError{Issues: []string{"rcs-app.yaml is not valid YAML"}}
+	}
+	return &root, nil
+}
+
+func appendTo(src []byte, key string, item any) ([]byte, error) {
+	root, err := parseNode(src)
+	if err != nil {
+		return nil, err
 	}
 	spec := mapValue(root.Content[0], "spec")
 	if spec == nil {
@@ -238,10 +265,15 @@ func appendTo(src []byte, key string, item any) ([]byte, error) {
 		return nil, err
 	}
 	list.Content = append(list.Content, &itemNode)
+	return encodeValid(root)
+}
+
+// encodeValid writes the document back and returns it only if it validates.
+func encodeValid(root *yaml.Node) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(&root); err != nil {
+	if err := enc.Encode(root); err != nil {
 		return nil, err
 	}
 	if _, err := Parse(buf.Bytes()); err != nil {

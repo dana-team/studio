@@ -100,3 +100,18 @@ func TestParse_NotYAML(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+func TestSetName_KeepsComments(t *testing.T) {
+	src := []byte("# top\napiVersion: studio.rcs.dana.io/v1alpha1\nkind: App\nmetadata:\n  name: app # the name\nspec:\n  template: { name: ts-react-hono, version: \"1\" }\n")
+	out, err := SetName(src, "todo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := Parse(out)
+	if err != nil || m.Metadata.Name != "todo" || !strings.Contains(string(out), "# top") {
+		t.Fatalf("%s %v", out, err)
+	}
+	if _, err := SetName(src, "Bad Name"); err == nil {
+		t.Fatal("invalid name accepted")
+	}
+}

@@ -118,7 +118,7 @@ All commands run from the studio repository root.
 
 ```bash
 npm ci                     # verified
-npm test                   # verified: builds the SDK, then 68 SDK + 24 workspace + 7 template tests pass
+npm test                   # verified: builds the SDK, then 84 SDK + 29 workspace + 13 template tests pass
 npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
 npm pack -w sdk            # verified: rcs-sdk-0.1.0.tgz (dist + package.json)
 npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)
@@ -126,7 +126,14 @@ npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here
 
 The package is published as `@rcs/sdk`. The repository's `schema/rcs-app.schema.json` is copied into the package at build time; studio's Go core reads the same file from the repository.
 
-**Version rule:** the template's `package.json` says `"@rcs/sdk": "*"`. When studio creates an app repo it pins that to the published version and generates `package-lock.json` against your mirror (plan 3's Template adapter). Publish the SDK version first, then roll out the studio version that pins it.
+**Version rule:** the template's `package.json` says `"@rcs/sdk": "*"`. The studio image build packs the template once (Task 15's Dockerfile runs it):
+
+```bash
+node scripts/pack-template.mjs --sdk-version 0.2.0 --registry "$NPM_REGISTRY" \
+  --out /opt/studio/templates/ts-react-hono
+```
+
+It copies `templates/ts-react-hono` without `node_modules`, the top `dist/` and `.data/`, pins `"@rcs/sdk"` to the given version, and runs `npm install --package-lock-only --ignore-scripts` against your mirror. Every app studio creates starts from that `package.json` and `package-lock.json`. So **publish the SDK version to the mirror first, then build the studio image that pins it**: the lockfile step fails when the mirror does not have it. Studio refuses to start with a template folder that has no `package-lock.json` ("template is not packed").
 
 ### 4.2 Workspace image
 
@@ -399,6 +406,18 @@ Each app is one GitLab project, `<rootGroup>/<cluster>/<namespace>/<app>`, with 
 Other direct members are removed, except `keepMembers`. A user GitLab does not know is skipped and reported. Members inherited from `rootGroup` are not touched: keep that group's membership to the studio token and administrators.
 
 **cfunc functions.** capp-backend clones function code itself with its own token (`resources.cfunc.functions.git`). Its `git.baseURL` must cover `<gitlab url>/<rootGroup>`, and its token needs `read_repository` on `rootGroup`.
+
+### 8.4 Template (`template`, driver `ts-react-hono`)
+
+| Option | Default | Meaning |
+|---|---|---|
+| `dir` | `/opt/studio/templates/ts-react-hono` | the packed template (§4.1); the studio image has it there |
+| `npmRegistry` | required | the npm mirror; written to each new app's `.npmrc` and as the default of `ARG NPM_REGISTRY` in its Dockerfile |
+| `baseImage` | required | the mirrored Node 24 image (e.g. `registry.example.com/mirror/node:24-alpine`); written as the default of `ARG BASE_IMAGE` in each new app's Dockerfile |
+
+These are written into an app **when it is created**. Changing them later affects new apps only; edit `Dockerfile` and `.npmrc` in an existing app's repo by hand (the agent may not change them).
+
+The agent may not write `scripts/**`, `Dockerfile`, `tsconfig.json`, `web/vite.config.ts`, `server/main.ts`, `server/production.ts`, `server/dev.ts`, `.npmrc`, `package-lock.json` or `functions/*/dist/**` (the last two are written by `npm install` / `npm run build` in the workspace). Its rules are the template's `AGENTS.md`.
 
 ---
 

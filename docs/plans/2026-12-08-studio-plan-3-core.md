@@ -247,13 +247,13 @@
   - `SystemPrompt()`: `AGENTS.md` from `dir`, then the tool rules: work only through tools; call `run_check` before `finish`; `finish` with a one-paragraph summary.
 - `scripts/pack-template.mjs --sdk-version <v> --registry <url> --out <dir>`: copies `templates/ts-react-hono` (without `node_modules`, `dist`, `.data`), sets `"@rcs/sdk": "<v>"`, runs `npm install --package-lock-only --ignore-scripts --registry <url>` in `<dir>`. This is the plan-2 obligation (pin the SDK and generate the lockfile), done once per studio image instead of per app.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - Go: `TestSkeleton_RendersNameRegistryAndImage`; `TestSkeleton_UnpackedDirRefused`; `TestSkeleton_DockerfileWithoutArgLineRefused`; `TestWritable` (table: each protected path → error; `web/src/App.tsx`, `functions/x/index.ts`, `rcs-app.yaml` → nil).
   - Node: `"pack-template copies the template and pins the SDK"`: run the script with `--skip-lock` (a flag that skips only the `npm install` step); the output has no `node_modules`/`dist`, and `package.json` says `"@rcs/sdk": "0.2.0"`. The lockfile step needs a registry with `@rcs/sdk` published, so it is verified in Task 15's image build.
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run → PASS. Update `docs/deployment.md` §4.1 (the version rule now happens in the studio image build) and §8 (`npmRegistry`, `baseImage`).
-- [ ] **Step 5:** Commit `feat(core): ts-react-hono template adapter and template packing`.
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run → PASS. Update `docs/deployment.md` §4.1 (the version rule now happens in the studio image build) and §8 (`npmRegistry`, `baseImage`).
+- [x] **Step 5:** Commit `feat(core): ts-react-hono template adapter and template packing`.
 
 ---
 
