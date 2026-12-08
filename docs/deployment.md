@@ -1,0 +1,379 @@
+# Deploying RCS Studio
+
+This guide lists everything RCS Studio needs to run, and how to configure each piece, in a cluster that may be air-gapped. It grows with the code: every component added to studio adds its section here in the same change.
+
+| Status of this guide | |
+|---|---|
+| Covers | the app side: `@rcs/sdk`, the `ts-react-hono` template, the workspace image (implementation plan 2) |
+| Not yet | the studio service (plan 3) and the studio web UI, login broker and background functions (plan 4). Their sections are marked **added by plan 3/4**. |
+
+Each command below is marked **verified** (run while writing this guide, with the result shown) or **not verified** (needs a cluster or a registry that was not available).
+
+---
+
+## 1. Overview
+
+```
+                ┌──────────────────────── user's browser ───────────────────────┐
+                │  Studio UI          preview iframe            generated app    │
+                └─────┬───────────────────────┬─────────────────────────┬────────┘
+                      │                       │ rcs_preview cookie      │ rcs_session cookie
+                      ▼                       ▼                         ▼
+ ┌──────────────── studio namespace ───┐ ┌── user's namespace (quota) ──────────────────────┐
+ │ studio API (Go)    plan 3           │ │ workspace Capp (one per editing session)          │
+ │ studio web + login broker  plan 4   │ │   workspace agent :8080 ─► Vite :5173 ─► API :3001│
+ │ background functions (cfunc) plan 4 │ │ app main Capp (Hono + React, SQLite on NFS)       │
+ └──────┬──────────────┬───────────────┘ │ app functions (cfunc / Fission) ─► main Capp data │
+        │              │                 │ ImageBuild (image-builder-operator)               │
+        ▼              ▼                 └───────────────────────────────────────────────────┘
+   capp-backend      GitLab  ◄── app repos rcs-apps/<cluster>/<namespace>/<app>
+   (all cluster      registry ◄── images  rcs-apps/<cluster>/<namespace>/<app>:latest
+    access)          model API (OpenAI-compatible)
+```
+
+| Component | Runs as | Where | Built from |
+|---|---|---|---|
+| Studio API | Deployment or Capp | studio's namespace | `studio/` Go module (plan 3) |
+| Studio web UI + login broker | Deployment or Capp | studio's namespace | `studio/web` (plan 4) |
+| Workspace (live preview) | Capp, one per editing session, `minScale: 1` | the user's namespace | `workspace/Dockerfile` (this guide, §4.2) |
+| Generated app | Capp with `imageUpdate` | the user's namespace | the app repo's `Dockerfile`, built by an `ImageBuild` |
+| App functions | cfunc functions (Fission) | the user's namespace | `functions/<name>/dist/index.js` in the app repo |
+| Background jobs | cfunc functions with cron triggers | studio's namespace | plan 4 |
+
+Studio itself never talks to the Kubernetes API directly: every cluster operation goes through **capp-backend**, as the signed-in user. Generated apps go into **existing namespaces**, so they count against those namespaces' quotas.
+
+---
+
+## 2. Platform prerequisites
+
+| Dependency | Version (tested or required) | Needed for | Notes |
+|---|---|---|---|
+| Kubernetes or OpenShift | Kubernetes ≥ 1.28 | everything | image-builder-operator's floor |
+| Knative Serving | as required by container-app-operator | Capps | |
+| container-app-operator | `main` at `fc644c3` or later (PR #778) | Capp `imageUpdate` (deploy by registry polling) | §5.1 |
+| capp-backend | with `GET /api/v1/auth/whoami` (PR #250) **and** the `imagebuilds` resource (pending, another team) | all cluster access, identity, builds | §5.2 |
+| Fission | the version cfunc supports (capp-backend docs mention v1.27.0) | app functions, background jobs | via capp-backend `resources.cfunc` |
+| image-builder-operator | `main` | building app images | §5.3 |
+| ↳ Tekton Pipelines | v0.68.0 | image-builder-operator | |
+| ↳ Shipwright Build | v0.17.0 | image-builder-operator | |
+| ↳ cert-manager | v1.16.2 | image-builder-operator | |
+| NFS server + export | NFSv4 recommended | app data (SQLite file) | §5.4 |
+| GitLab | any recent version with the Groups and Members API | app repos, access sync | §7 |
+| Container registry | OCI, with a robot account able to push under `rcs-apps/` | app images | §7 |
+| npm registry mirror | Verdaccio, Nexus, Artifactory or similar | image builds, workspace `npm install` | §3.2 |
+| OpenAI-compatible model API | a strong coding model | the studio agent | plan 3 |
+
+**Two runtime constraints from the app side:**
+
+- **Node 24** is the runtime for generated apps and for the workspace (`node:24-alpine` by default). The SDK uses `node:sqlite`, which needs no native addon.
+- **The cfunc Node flavor must run Node ≥ 22.13.** Function bundles contain the SDK's data layer, which loads `node:sqlite` when the module loads. Before 22.13 that module needs a command-line flag and the function fails to start. Use a Node 24 based Fission environment image where you have one.
+
+---
+
+## 3. Air-gap mirroring checklist
+
+### 3.1 Container images
+
+| Image | Used by | How to find the exact reference |
+|---|---|---|
+| `node:24-alpine` (or your hardened Node 24 base) | template `Dockerfile` (`BASE_IMAGE`), workspace image (`BASE_IMAGE`) | both Dockerfiles take it as `--build-arg BASE_IMAGE=…` |
+| the workspace image | workspace Capps | built by you (§4.2) |
+| Fission Node environment image (Fission v2 interface, Node ≥ 22.13) | the cfunc `node` flavor | capp-backend `resources.cfunc.flavors.node.image`; no build image is needed (§5.2) |
+| Tekton, Shipwright, cert-manager release images | image-builder-operator | the `image:` fields of their release manifests for the versions in §2 |
+| image-builder-operator and its Helm chart | builds | `oci://ghcr.io/dana-team/helm-charts/image-builder-operator` |
+| buildah, as referenced by the `buildah-strategy-managed-push` ClusterBuildStrategy | builds | `kubectl get clusterbuildstrategy buildah-strategy-managed-push -o yaml` and look for `image:` |
+| Buildpacks images (`buildpacks-v3` strategy) | **not needed**: every generated app has a `Dockerfile` (`buildFile: Present`) | — |
+| studio API and web images | studio | plan 3 / plan 4 |
+
+### 3.2 npm packages
+
+Every npm package the template and the workspace need is pinned in the repository's `package-lock.json`. This prints the full list as `name@version`, including the native binaries of every platform (esbuild, rolldown, lightningcss, TypeScript 7). Mirror all of them, because the build runs on Alpine (musl) and developers may run on other platforms. **Verified** (155 packages at the time of writing):
+
+```bash
+node -e '
+const lock = require("./package-lock.json");
+const out = new Set();
+for (const [path, p] of Object.entries(lock.packages)) {
+  if (!path.includes("node_modules/") || p.link || !p.version) continue;
+  out.add(path.slice(path.lastIndexOf("node_modules/") + 13) + "@" + p.version);
+}
+console.log([...out].sort().join("\n"));' > npm-mirror-list.txt
+```
+
+Load the list into your mirror the way your mirror expects, for example by running `npm cache add <name>@<version>` for each line on a connected machine and importing the cache. Also publish **`@rcs/sdk`** to the mirror (§4.1): generated apps install it from there.
+
+Packages a generated app adds later are limited to the allow-list in the template's `AGENTS.md`. Adding a package to that list means mirroring it first.
+
+### 3.3 npm install scripts
+
+npm's `allowScripts` blocks esbuild's `postinstall` script. That is harmless: the script only optimizes how the binary is found, and esbuild works without it (verified by every template build in this guide). Do not allow install scripts in the mirror on esbuild's account.
+
+---
+
+## 4. Building and publishing the artifacts
+
+All commands run from the studio repository root.
+
+### 4.1 `@rcs/sdk`
+
+```bash
+npm ci                     # verified
+npm test                   # verified: builds the SDK, then 68 SDK + 24 workspace + 7 template tests pass
+npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
+npm pack -w sdk            # verified: rcs-sdk-0.1.0.tgz (dist + package.json)
+npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)
+```
+
+The package is published as `@rcs/sdk`. The repository's `schema/rcs-app.schema.json` is copied into the package at build time; studio's Go core reads the same file from the repository.
+
+**Version rule:** the template's `package.json` says `"@rcs/sdk": "*"`. When studio creates an app repo it pins that to the published version and generates `package-lock.json` against your mirror (plan 3's Template adapter). Publish the SDK version first, then roll out the studio version that pins it.
+
+### 4.2 Workspace image
+
+```bash
+docker build -f workspace/Dockerfile \
+  --build-arg BASE_IMAGE=registry.internal/library/node:24-alpine \
+  --build-arg NPM_REGISTRY=https://npm.internal/ \
+  -t registry.internal/rcs-studio/workspace:<version> .
+docker push registry.internal/rcs-studio/workspace:<version>
+```
+
+Verified with the default `BASE_IMAGE` and no `NPM_REGISTRY`, using Docker 29.9.3 (image size 410 MB). The push is not verified.
+
+The image contains:
+
+- the workspace agent in `/opt/agent`;
+- the template's dependencies, pre-installed from the lockfile, in `/opt/template/node_modules`. A preview starts without network access.
+- an entrypoint that links `/workspace/app/node_modules` to `/opt/template/node_modules` and starts the agent.
+
+It runs as user `node` and listens on `PORT` (8080).
+
+| Workspace env | Default | Meaning |
+|---|---|---|
+| `WORKSPACE_TOKEN` | required | Bearer token for the agent API `/_ws/*`. Studio generates one per session; the agent refuses to start without it. |
+| `PORT` | `8080` | listen port |
+| `PROJECT_DIR` | `/workspace/app` | where the app tree lives |
+| `PREVIEW_COOKIE_SECURE` | `true` | `rcs_preview` cookie is `SameSite=None; Secure; Partitioned`, so it works inside Studio's iframe even across sites. Set `false` **only** when the workspace is served over plain HTTP. |
+| `RCS_PREVIEW_USER`, `RCS_PREVIEW_GROUPS` | `preview`, none | the identity the preview app sees (set by studio to the signed-in user) |
+
+The workspace must be reachable by the user's browser on a hostname (Capp `routeSpec.hostname`) with TLS. Only studio calls `/_ws/*`; the browser reaches everything else only after the one-time link login (`/_rcs/preview-login`).
+
+**Smoke test** (verified):
+
+```bash
+docker run --rm -d -p 18080:8080 -e WORKSPACE_TOKEN=t -e PREVIEW_COOKIE_SECURE=false --name ws <workspace image>
+tar czf - -C templates/ts-react-hono --exclude node_modules --exclude dist --exclude .data . \
+  | curl -s -o /dev/null -w '%{http_code}\n' -X PUT -H 'Authorization: Bearer t' --data-binary @- localhost:18080/_ws/tree   # 204
+curl -s -H 'Authorization: Bearer t' localhost:18080/_ws/files                                                           # lists rcs-app.yaml
+P=$(curl -s -X POST -H 'Authorization: Bearer t' localhost:18080/_ws/preview-link | sed 's/.*"path":"\([^"]*\)".*/\1/')
+C=$(curl -s -o /dev/null -D - "localhost:18080$P" | grep -i set-cookie | sed 's/^[^:]*: \([^;]*\);.*/\1/')
+curl -s -b "$C" localhost:18080/api/me                                                                                    # {"username":"preview","groups":[]}
+curl -s -X POST -H 'Authorization: Bearer t' -d '{"command":"test"}' localhost:18080/_ws/exec                             # exitCode 0
+docker rm -f ws
+```
+
+### 4.3 Generated app images
+
+These are built in the cluster by an `ImageBuild` from each app repo's `Dockerfile`, which takes `BASE_IMAGE` and `NPM_REGISTRY` build args. Set them in the `ImageBuild` or the ClusterBuildStrategy so builds use your mirrors; how studio passes them is plan 3. The Dockerfile was verified locally: it builds a 265 MB image that runs as `node` and serves the API and the web app. That test used the SDK from a packed tarball in place of the registry.
+
+---
+
+## 5. Cluster configuration
+
+### 5.1 container-app-operator: polling interval
+
+Studio deploys by updating an image tag that the Capp tracks (`imageUpdate`), not by editing the Capp. The delay between a finished build and the new version serving is the polling interval. The default is 5 minutes; set it to the minimum, 1 minute. The operator reads the CappConfig named `capp-config` in `container-app-operator-system`:
+
+```yaml
+apiVersion: rcs.dana.io/v1alpha1
+kind: CappConfig
+metadata:
+  name: capp-config
+  namespace: container-app-operator-system
+spec:
+  imageUpdate:
+    pollInterval: 1m      # minimum 1m; default 5m
+```
+
+The `imageUpdate` Secret is used **only** to look up tags in the registry, never to pull. Pulls need an image pull secret or ServiceAccount set-up in the namespace (§6).
+
+### 5.2 capp-backend
+
+Studio calls capp-backend as the signed-in user. It needs the following enabled (Helm values of `helm/capp-backend`):
+
+```yaml
+config:
+  authorization:
+    mode: kubernetes            # or backend-policy; both supported
+  auth:
+    mode: openshift             # or ldap. passthrough cannot identify users: whoami answers 501 and studio cannot work
+  resources:
+    namespaces: { enabled: true }
+    capps: { enabled: true }
+    capprevisions: { enabled: true }
+    cfunc:
+      enabled: true
+      registryPrefix: "registry.internal/fission"   # where the Fission images are mirrored
+      imagePullSecret: ""        # Secret name, must exist in every namespace with a pool
+      defaultSize: small
+      sizes:
+        small:
+          requests: { cpu: "100m", memory: "128Mi" }
+          limits: { cpu: "500m", memory: "256Mi" }
+      flavors:
+        node:
+          image: "node-env-24:<tag>"   # Fission v2 interface, Node >= 22.13; no buildImage needed
+          runtimeEnv:
+            - { name: NODE_EXTRA_CA_CERTS, value: /etc/cfunc/trusted-ca/ca-bundle.crt }   # only with trustedCA
+      functions:
+        enabled: true
+        git:
+          baseURL: "https://gitlab.internal"   # the GitLab that holds rcs-apps/…; https only
+          username: "oauth2"
+  # imagebuilds: enabled once the imagebuilds resource lands (pending)
+secret:
+  cfuncGitToken: "<GitLab token with read access to every rcs-apps repo>"
+```
+
+Notes:
+
+- **Functions need no build image.** Each app function is committed as a single bundled file, `functions/<name>/dist/index.js`, under the 256 KiB cfunc literal limit. cfunc stores one file as-is, so Fission never builds TypeScript. The Node flavor needs only `image`.
+- `resources.cfunc.onboardNamespaces: true` only if Fission runs with `tenancy.mode=dynamic`.
+- With a private CA, set `resources.cfunc.trustedCA.configMap` and the flavor's `runtimeEnv` as shown. Functions call the app's main Capp over HTTPS only when you route them that way; the default internal URL is plain cluster HTTP.
+- In backend-policy mode, users need **editor** bindings in their namespace to create Capps, functions, Secrets and ImageBuilds through studio.
+
+### 5.3 image-builder-operator
+
+1. Install the prerequisites at the versions in §2. Use `make prereq` in the operator repo, or the release manifests with mirrored images.
+2. Install the operator. This is **not verified** here:
+
+   ```bash
+   helm install image-builder-operator oci://ghcr.io/dana-team/helm-charts/image-builder-operator \
+     --version <version> --create-namespace --namespace image-builder-operator-system
+   ```
+
+3. Make sure an `ImageBuildPolicy` exists. The Helm chart creates one by default. Generated apps always ship a Dockerfile, so only the `present` strategy is used:
+
+   ```yaml
+   apiVersion: build.dana.io/v1alpha1
+   kind: ImageBuildPolicy
+   metadata:
+     name: default
+   spec:
+     clusterBuildStrategy:
+       buildFile:
+         present: buildah-strategy-managed-push
+         absent: buildpacks-v3        # unused by studio apps
+     retention:
+       succeededLimit: 10
+   ```
+
+4. The buildah strategy needs the mirrored buildah image, and the registry must be reachable from build pods.
+
+Studio never uses ImageBuild webhooks (`onCommit`): it triggers a build by setting `spec.source.git.revision` to the merged commit SHA on publish. Do not configure GitLab webhooks for app repos.
+
+### 5.4 NFS for app data
+
+Each generated app stores its data in one SQLite file on NFS, mounted into its main Capp through `volumesSpec.nfsVolumes`. The main Capp runs **one replica** so that the file has a single writer. Functions reach the data through the main Capp's internal endpoint, never the file.
+
+| Setting | Value |
+|---|---|
+| Export layout | `<export>/<cluster>/<namespace>/<app>/` (studio creates the app directory through the Capp's NFS volume) |
+| Permissions | writable by the UID the app runs as (`node`, UID 1000 in `node:24-alpine`), or `root_squash` off with group-writable directories |
+| Locking | the SQLite file uses a rollback journal (`journal_mode=DELETE`, not WAL), with a 10 s busy timeout. It needs working POSIX locks on the export: NFSv4, or NFSv3 with `lockd`. |
+| Capacity | per app, as studio requests it in the Capp's NFS volume (plan 3) |
+
+If an app logs `database is locked`, see §10.
+
+---
+
+## 6. Per-namespace prerequisites
+
+Generated apps go into namespaces that already exist. On first use, studio checks each namespace for the following and offers to create what is missing, as the user, through capp-backend. That flow is plan 3.
+
+| Item | Purpose | Created from |
+|---|---|---|
+| registry `kubernetes.io/dockerconfigjson` Secret | ImageBuild push, Capp `imageUpdate` tag lookup | the shared registry robot (§7) |
+| git clone Secret | ImageBuild clones the app repo | the shared GitLab credential (§7) |
+| image pull secret, or ServiceAccount `imagePullSecrets` | the Capp pulls its image (the `imageUpdate` Secret is never used for pulls) | the registry robot |
+| cfunc pool with the `node` flavor | app functions | capp-backend `cfunc/pools` |
+| NFS reachability | app data | checked, not created |
+| quota headroom | the workspace Capp (`minScale: 1` while editing) and the app | the namespace's quota |
+
+---
+
+## 7. Credentials and the shared-credential risk
+
+| Credential | Scopes | Used for | Stored in |
+|---|---|---|---|
+| Registry robot account | push and pull under `rcs-apps/` | ImageBuild push, imageUpdate lookup, pulls | copied into each namespace that uses studio (§6) |
+| GitLab token (studio) | `api` on the `rcs-apps` top-level group: create groups and projects, manage members, push | creating repos, pushing generated code, access sync | studio's Secret (plan 3) |
+| GitLab token (cfunc) | read on every `rcs-apps` repo | cfunc clones function code | capp-backend `secret.cfuncGitToken` |
+| Model API key | the coding model | the studio agent | studio's Secret (plan 3) |
+| Login broker signing key | Ed25519 | tokens for generated apps | plan 4 |
+
+> **Risk (accepted for the POC):** studio's `shared` CredentialProvider copies **one** registry robot and **one** GitLab credential into every namespace that uses studio. Anyone who can create an ImageBuild or read Secrets in one of those namespaces can therefore push over another team's image, or clone another namespace's repository through a build.
+>
+> **Override:** write another `CredentialProvider` adapter in studio's Go core, e.g. one registry robot per namespace or one GitLab deploy token per group, and select it in studio's configuration. Nothing else changes (plan 3 documents the setting).
+
+---
+
+## 8. Studio service configuration
+
+- **Studio API:** added by plan 3. This covers the model endpoint, the GitLab and registry settings, the Store, the CredentialProvider selection, and the workspace image reference.
+- **Login broker keys and JWKS:** added by plan 4. Generated apps read `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL` and `RCS_AUTH_LOGIN_URL` from it.
+- **Background functions:** added by plan 4 (access sync, idle workspace clean-up).
+
+### 8.1 Generated app runtime contract
+
+Studio sets these on every generated app. They are listed here so operators can debug an app.
+
+| Variable | Main Capp | Functions | Workspace (preview) |
+|---|---|---|---|
+| `PORT` | `8080` | — | — |
+| `RCS_APP_ID` | `<cluster>/<namespace>/<app>` | — | — |
+| `RCS_DATA_PROVIDER` | `sqlite` | `http` | `sqlite` (throwaway file in `.data/`) |
+| `RCS_DATA_SQLITE_PATH` | path on the NFS mount | — | default |
+| `RCS_DATA_URL` | — | the main Capp's internal URL + `/_rcs/data` | — |
+| `RCS_DATA_TOKEN` | required: the endpoint refuses to start without it | same value | random |
+| `RCS_AUTH_MODE` | `broker` | — | `preview` |
+| `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL`, `RCS_AUTH_LOGIN_URL` | from the login broker (plan 4) | — | — |
+| `RCS_MANIFEST_PATH` | default `./rcs-app.yaml` | not used: the manifest is built into the bundle | default |
+
+Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `/_rcs/auth/callback` (login callback), `/api/me` (current user). On the workspace: `/_ws/*` (agent API) and `/_rcs/preview-login`.
+
+---
+
+## 9. Verification after install
+
+1. **Workspace image** (§4.2 smoke test). Run it in the cluster too: create a Capp from the image with `WORKSPACE_TOKEN` set, upload the template tree, open a preview link in a browser, and check that edits hot-reload.
+2. **`@rcs/sdk` from the mirror:** run `npm view @rcs/sdk version --registry "$NPM_REGISTRY"`. It should print the published version.
+3. **Template against the mirror:** in a copy of `templates/ts-react-hono` with `@rcs/sdk` pinned, run `npm install --registry "$NPM_REGISTRY" && npm test && npm run build`. It should pass with no request leaving the mirror.
+4. **Polling interval:** run `kubectl get cappconfig capp-config -n container-app-operator-system -o jsonpath='{.spec.imageUpdate.pollInterval}'`. It should print `1m`.
+5. **capp-backend identity:** run `curl -H "Authorization: Bearer <token>" https://<backend>/api/v1/auth/whoami`. It should return your username and groups. 501 means the backend is in passthrough mode.
+6. End-to-end checks (create an app, publish it, open it): added by plans 3 and 4.
+
+---
+
+## 10. Troubleshooting
+
+| Symptom | Likely cause | Fix |
+|---|---|---|
+| Capp condition `ImageUpdateResolved=False`, reason `NoMatchingTag` | no image with the tracked tag yet (first build not finished or failed) | check the ImageBuild's `BuildSucceeded` condition and its BuildRun logs |
+| `ImageUpdateResolved=False`, reason `CredentialNotFound` or `CredentialInvalid` | the `credentialsSecretRef` Secret is missing, or not a valid `kubernetes.io/dockerconfigjson` | recreate the namespace's registry Secret (§6) |
+| `ImageUpdateResolved=False`, reason `RegistryUnauthorized` | the registry rejects the robot's credentials | check the robot account and its access to `rcs-apps/` |
+| `ImageUpdateResolved=False`, reason `RegistryUnavailable` | the operator cannot reach the registry | network policy or proxy settings between the operator and the registry |
+| new version built but not serving | waiting for the next poll | wait up to `pollInterval`, which should be 1m (§5.1) |
+| pods `ImagePullBackOff` while `ImageUpdateResolved=True` | no pull secret: the imageUpdate Secret is not used for pulls | add an image pull secret or ServiceAccount set-up (§6) |
+| ImageBuild condition reason `MissingPolicy` | no `ImageBuildPolicy` | create it (§5.3) |
+| ImageBuild condition reason `BuildStrategyNotFound` | the policy names a ClusterBuildStrategy that is not installed | install Shipwright's `buildah-strategy-managed-push` (§5.3) |
+| ImageBuild condition reason `BuildRunFailed` | the app's Docker build failed (often: a package missing from the npm mirror) | read the BuildRun's pod logs; mirror the package (§3.2) |
+| function create or update refused with `the code in source.path … is N bytes as it is stored; the limit is 262144 bytes` | bundle over the 256 KiB cfunc literal limit | the app's `npm run build` already fails with `bundle is N bytes, over the 262144-byte cfunc limit`; remove large imports from the function |
+| function returns 500 at once, logs mention `node:sqlite` | the Node flavor's image runs Node < 22.13 | use a Node ≥ 22.13 (ideally 24) environment image (§2) |
+| function gets 401 from the data endpoint | `RCS_DATA_TOKEN` differs between the function and the main Capp | set the same token on both (studio does this) |
+| app logs `database is locked` | NFS locking unavailable, or two writers (main Capp scaled above 1) | NFSv4 or NFSv3 with `lockd`; keep the main Capp at one replica (§5.4) |
+| main Capp crash-loops with `RCS_DATA_TOKEN must be set` / `RCS_AUTH_MODE must be …` | runtime env missing | check the app's env against §8.1 |
+| preview shows "Open this preview from Studio" | no valid `rcs_preview` cookie: link expired (60 s, single use), session expired (12 h), workspace restarted, or the browser blocked the cookie | open the preview from Studio again; behind plain HTTP set `PREVIEW_COOKIE_SECURE=false` |
+| preview shows "The preview is starting" | Vite is not up yet, or the dev process crashed | check the workspace logs (`/_ws/logs`); studio restarts the dev process with `/_ws/restart` |
+| tree upload answers 400 | the archive has a symlink, hard link, absolute path or `..` entry, or is not a tar.gz | upload regular files and directories only |
+| `whoami` answers 501 | capp-backend runs `auth.mode: passthrough` | use `openshift` or `ldap` (§5.2) |

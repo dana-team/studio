@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–10 done (last commit: `feat(workspace): preview workspace image`). **Resume at Task 11 (deployment guide)**, then the final review of the whole plan. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first). Docker on this machine is Docker Desktop through `docker.exe`; start it with `docker.exe desktop start`.
+**Status:** Tasks 1–11 done (last commit: `docs: deployment guide (initial)`). **Resume at the final review of the whole plan**: a fresh reviewer over every plan-2 commit, checked against the Review Focus list, then one fix pass. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first). Docker on this machine is Docker Desktop through `docker.exe`; start it with `docker.exe desktop start`.
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -385,7 +385,7 @@ The image is built from the repo root:
 
 ---
 
-### Task 11: Deployment guide (initial)
+### Task 11: Deployment guide (initial) ✅
 
 User requirement (2026-12-07): an in-depth deployment guide covering every dependency and configuration needed to deploy studio. Plans 3 and 4 **must extend** this guide in the same commit as each component they add; their Global Constraints repeat this rule.
 
@@ -423,9 +423,9 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
 9. **Verification:** smoke tests after install (workspace image tree upload, `@rcs/sdk` install from the mirror, a template `npm ci` against the mirror). Plans 3 and 4 add end-to-end checks.
 10. **Troubleshooting:** a symptom → cause table, including imageUpdate `NoMatchingTag`/`RegistryUnauthorized`, ImageBuild `MissingPolicy`, the cfunc 256 KiB limit, and SQLite `database is locked`.
 
-- [ ] **Step 1:** Write `docs/deployment.md` with the sections above, and link it from `README.md`.
-- [ ] **Step 2:** Verify that every command in it which runs without a cluster (npm, docker) was actually run here, and that each one is marked as verified or not verified.
-- [ ] **Step 3:** Commit: `docs: deployment guide (initial)`.
+- [x] **Step 1:** Write `docs/deployment.md` with the sections above, and link it from `README.md`.
+- [x] **Step 2:** Verify that every command in it which runs without a cluster (npm, docker) was actually run here, and that each one is marked as verified or not verified.
+- [x] **Step 3:** Commit: `docs: deployment guide (initial)`.
 
 ---
 
@@ -462,3 +462,11 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
   - The SSE logs showed both dev processes.
   - `exec` of `typecheck`, `test` (7/7) and `build` all exited 0 inside the container.
 - **Template Dockerfile verified (2026-12-08):** in a temporary copy, with `@rcs/sdk` set to a packed tarball and a generated `package-lock.json`, the template image built (265 MB), runs as `node`, and serves `/api/me`, `POST /api/notes` and the SPA. The only change in the copy was adding the tarball to the dependency layer's `COPY`. In real repos `@rcs/sdk` comes from the registry, which confirms the plan-3 rule above (pin the version and generate the lockfile).
+- **Task 11:** every config key, condition reason and version in `docs/deployment.md` was checked against the source:
+  - capp-backend `helm/capp-backend/values.yaml`;
+  - container-app-operator `cappconfig_types.go`, `capp_types.go` and `cappmeta.go` (CappConfig `capp-config` in `container-app-operator-system`);
+  - image-builder-operator's README and `conditions.go`;
+  - the cfunc size error in `convert.go`.
+
+  Commands are marked verified or not verified. The npm mirror list comes from the lockfile (155 packages), not from `npm ls`: the lockfile carries every platform's native binaries, which a mirror needs.
+- **Task 11 (finding for the final review):** function bundles load `node:sqlite` when the module loads, because `providerFromEnv` imports `SqliteProvider` statically. The cfunc Node flavor therefore needs Node ≥ 22.13. The guide states this. Making the import lazy would remove the requirement. *Cost if wrong:* functions fail to start on an older Fission Node image.
