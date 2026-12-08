@@ -141,6 +141,41 @@ describe("workspace agent", () => {
     rmSync(outside, { recursive: true, force: true });
   });
 
+  it("refuses a write through a dangling symlink that points outside the project", async () => {
+    const outside = mkdtempSync(join(tmpdir(), "rcs-outside-"));
+    symlinkSync(join(outside, "pwned.txt"), join(projectDir, "link"));
+    const res = await fetch(`${base}/_ws/files/link`, { method: "PUT", headers: auth, body: "x" });
+    expect(res.status).toBe(400);
+    expect(existsSync(join(outside, "pwned.txt"))).toBe(false);
+    rmSync(outside, { recursive: true, force: true });
+  });
+
+  it("concurrent tree uploads leave exactly one complete tree", async () => {
+    const one = await tgz([file("one.txt", "1"), file("src/one.ts", "1")]);
+    const two = await tgz([file("two.txt", "2"), file("src/two.ts", "2")]);
+    const results = await Promise.all([one, two, one, two].map((body) => fetch(`${base}/_ws/tree`, { method: "PUT", headers: auth, body })));
+    expect(results.map((r) => r.status)).toEqual([204, 204, 204, 204]);
+    const files = snapshot(projectDir).filter((f) => !f.startsWith("node_modules"));
+    expect([["one.txt", "src", "src/one.ts"], ["src", "src/two.ts", "two.txt"]]).toContainEqual(files);
+  });
+
+  it("overlapping restarts leave exactly one live dev process", async () => {
+    await until(() => agent.dev.pid !== undefined);
+    const results = await Promise.all([1, 2, 3].map(() => fetch(`${base}/_ws/restart`, { method: "POST", headers: auth })));
+    expect(results.map((r) => r.status)).toEqual([204, 204, 204]);
+    await new Promise((r) => setTimeout(r, 300));
+    const started = agent.dev.lines.flatMap((l) => /^start (\d+)$/.exec(l)?.[1] ?? []).map(Number);
+    const alive = started.filter((pid) => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch {
+        return false;
+      }
+    });
+    expect(alive).toEqual([agent.dev.pid]);
+  });
+
   it("exec unknown command → 400; exec typecheck returns exitCode and output", async () => {
     const unknown = await fetch(`${base}/_ws/exec`, { method: "POST", headers: auth, body: JSON.stringify({ command: "rm" }) });
     expect(unknown.status).toBe(400);

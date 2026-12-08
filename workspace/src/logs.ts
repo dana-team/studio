@@ -7,6 +7,9 @@ export class DevProcess {
   readonly lines: string[] = [];
   private child: ChildProcess | undefined;
   private readonly listeners = new Set<(line: string) => void>();
+  /** Restarts and stop run one at a time, in order. */
+  private queue: Promise<void> = Promise.resolve();
+  private stopped = false;
 
   constructor(
     private readonly argv: string[],
@@ -25,6 +28,7 @@ export class DevProcess {
   }
 
   start(): void {
+    if (this.stopped || this.child) return;
     const [cmd, ...args] = this.argv;
     // Its own process group, so stop() also ends the servers npm starts.
     const child = spawn(cmd!, args, { cwd: this.cwd, env: process.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -39,27 +43,50 @@ export class DevProcess {
     });
   }
 
-  async stop(): Promise<void> {
-    const child = this.child;
-    this.child = undefined;
-    if (!child?.pid || child.exitCode !== null || child.signalCode !== null) return;
-    const exited = once(child, "exit");
-    const kill = (signal: NodeJS.Signals) => {
-      try {
-        process.kill(-child.pid!, signal);
-      } catch {
-        // already gone
-      }
-    };
-    kill("SIGTERM");
-    const timer = setTimeout(() => kill("SIGKILL"), 5000);
-    await exited;
-    clearTimeout(timer);
+  private enqueue(step: () => Promise<void>): Promise<void> {
+    const next = this.queue.then(step, step);
+    this.queue = next.catch(() => {});
+    return next;
   }
 
-  async restart(): Promise<void> {
-    await this.stop();
-    this.start();
+  /**
+   * Ends the dev process and every process in its group: SIGTERM, SIGKILL
+   * after 5 s, and a final SIGKILL to the group for members (servers npm
+   * started) that outlive the leader.
+   */
+  private async kill(): Promise<void> {
+    const child = this.child;
+    this.child = undefined;
+    if (!child?.pid) return;
+    const signal = (sig: NodeJS.Signals) => {
+      try {
+        process.kill(-child.pid!, sig);
+      } catch {
+        // the group is gone
+      }
+    };
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      signal("SIGTERM");
+      const timer = setTimeout(() => signal("SIGKILL"), 5000);
+      await exited;
+      clearTimeout(timer);
+    }
+    signal("SIGKILL");
+  }
+
+  /** Stops the dev process for good: later starts and queued restarts do nothing. */
+  stop(): Promise<void> {
+    this.stopped = true;
+    return this.enqueue(() => this.kill());
+  }
+
+  /** Stops the dev process and starts it again. Overlapping calls run in turn. */
+  restart(): Promise<void> {
+    return this.enqueue(async () => {
+      await this.kill();
+      this.start();
+    });
   }
 
   /** Calls listener with every new line until the returned function is called. */

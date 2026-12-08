@@ -58,6 +58,16 @@ function authorized(req: IncomingMessage, token: string): boolean {
   return given.length === want.length && timingSafeEqual(given, want);
 }
 
+/** Runs tasks one at a time, in call order. */
+function serial(): <T>(task: () => Promise<T>) => Promise<T> {
+  let tail: Promise<unknown> = Promise.resolve();
+  return (task) => {
+    const run = tail.then(task, task);
+    tail = run.catch(() => {});
+    return run;
+  };
+}
+
 function isAgentPath(path: string): boolean {
   return path === "/_ws" || path.startsWith("/_ws/");
 }
@@ -69,6 +79,8 @@ export function createAgent(opts: AgentOptions): Agent {
   const dev = new DevProcess(opts.devCommand, root);
   dev.start();
   const preview = new Preview(opts.preview);
+  // Tree uploads, restarts and file writes change the project one at a time.
+  const exclusive = serial();
 
   async function files(req: IncomingMessage, res: ServerResponse, rel: string): Promise<void> {
     const abs = resolveInside(root, decodeURIComponent(rel));
@@ -79,15 +91,22 @@ export function createAgent(opts: AgentOptions): Agent {
         res.writeHead(200, { "content-type": "application/octet-stream" }).end(await readFile(abs));
         return;
       }
-      case "PUT":
-        await mkdir(dirname(abs), { recursive: true });
-        await writeFile(abs, await readBody(req, MAX_FILE_BYTES));
+      case "PUT": {
+        const body = await readBody(req, MAX_FILE_BYTES);
+        await exclusive(async () => {
+          await mkdir(dirname(abs), { recursive: true });
+          await writeFile(abs, body);
+        });
         return send(res, 204);
+      }
       case "DELETE": {
-        const info = await stat(abs).catch(() => undefined);
-        if (!info?.isFile()) return send(res, 404, { error: "not found" });
-        await rm(abs);
-        return send(res, 204);
+        const deleted = await exclusive(async () => {
+          const info = await stat(abs).catch(() => undefined);
+          if (!info?.isFile()) return false;
+          await rm(abs);
+          return true;
+        });
+        return deleted ? send(res, 204) : send(res, 404, { error: "not found" });
       }
       default:
         return send(res, 405, { error: "method not allowed" });
@@ -112,10 +131,14 @@ export function createAgent(opts: AgentOptions): Agent {
     if (path.startsWith("/_ws/files/")) return files(req, res, path.slice("/_ws/files/".length));
     const key = `${req.method} ${path}`;
     switch (key) {
-      case "PUT /_ws/tree":
-        await replaceTree(root, await readBody(req, MAX_TREE_BYTES));
-        await dev.restart();
+      case "PUT /_ws/tree": {
+        const archive = await readBody(req, MAX_TREE_BYTES);
+        await exclusive(async () => {
+          await replaceTree(root, archive);
+          await dev.restart();
+        });
         return send(res, 204);
+      }
       case "GET /_ws/files":
         return send(res, 200, { files: await listFiles(root) });
       case "POST /_ws/exec": {
@@ -134,7 +157,7 @@ export function createAgent(opts: AgentOptions): Agent {
       case "POST /_ws/preview-link":
         return send(res, 200, preview.createLink());
       case "POST /_ws/restart":
-        await dev.restart();
+        await exclusive(() => dev.restart());
         return send(res, 204);
       default:
         return send(res, 404, { error: "not found" });

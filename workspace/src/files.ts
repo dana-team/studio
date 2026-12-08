@@ -1,8 +1,8 @@
 // The app tree inside the workspace: path containment, listing and tree replacement.
 import { randomBytes } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { mkdir, readdir, rename, rm } from "node:fs/promises";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { entries, extract } from "tar";
 
 /** A path or archive the agent refuses; answered with 400. */
@@ -17,9 +17,10 @@ function inside(root: string, abs: string): boolean {
 }
 
 /**
- * The absolute path of rel inside root. Refuses absolute paths, ".." segments,
- * NUL bytes, and paths whose nearest existing ancestor resolves (through
- * symlinks, e.g. in node_modules) outside root.
+ * The absolute path of rel inside root (a real path, without symlinks).
+ * Refuses absolute paths, ".." segments, NUL bytes, and any path with an
+ * existing symlink as one of its components, dangling or not (e.g. in
+ * node_modules): following one could leave root.
  */
 export function resolveInside(root: string, rel: string): string {
   const norm = rel.replace(/\\/g, "/");
@@ -28,10 +29,16 @@ export function resolveInside(root: string, rel: string): string {
   }
   const abs = resolve(root, norm);
   if (!inside(root, abs) || abs === root) throw new InvalidInputError(`path ${JSON.stringify(rel)} is not inside the project`);
-  let existing = abs;
-  while (!existsSync(existing)) existing = dirname(existing);
-  if (!inside(realpathSync(root), realpathSync(existing))) {
-    throw new InvalidInputError(`path ${JSON.stringify(rel)} resolves outside the project`);
+  let current = root;
+  for (const segment of relative(root, abs).split(sep)) {
+    current = join(current, segment);
+    let isLink: boolean;
+    try {
+      isLink = lstatSync(current).isSymbolicLink();
+    } catch {
+      break; // the rest of the path does not exist yet
+    }
+    if (isLink) throw new InvalidInputError(`path ${JSON.stringify(rel)} goes through a symlink`);
   }
   return abs;
 }
@@ -91,7 +98,7 @@ export async function replaceTree(root: string, archive: Uint8Array): Promise<vo
   try {
     await extract({ input: archive, cwd: staging, strict: true, filter: (path: string) => !underKept(path) });
     for (const name of await readdir(root)) {
-      if (name === KEPT || join(root, name) === staging) continue;
+      if (name === KEPT || name.startsWith(STAGING_PREFIX)) continue;
       await rm(join(root, name), { recursive: true, force: true });
     }
     for (const name of await readdir(staging)) await rename(join(staging, name), join(root, name));
