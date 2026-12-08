@@ -78,6 +78,17 @@ describe("workspace agent", () => {
     await until(() => agent.dev.pid !== undefined && agent.dev.pid !== before);
   });
 
+  it("accepts the ./-prefixed archives that tar -C dir . writes", async () => {
+    const body = await tgz([
+      new WriteEntry({ path: "./", type: "Directory", mode: 0o755 }),
+      file("./package.json", "{}"),
+      new WriteEntry({ path: "./src/", type: "Directory", mode: 0o755 }),
+      file("./src/a.ts", "export {}"),
+    ]);
+    expect((await fetch(`${base}/_ws/tree`, { method: "PUT", headers: auth, body })).status).toBe(204);
+    expect(readFileSync(join(projectDir, "src", "a.ts"), "utf8")).toBe("export {}");
+  });
+
   it.each([
     ["../evil", [file("ok.txt", "ok"), file("../evil", "x")]],
     ["/abs", [file("ok.txt", "ok"), file("/abs", "x")]],

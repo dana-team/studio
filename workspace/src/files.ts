@@ -75,7 +75,10 @@ export async function replaceTree(root: string, archive: Uint8Array): Promise<vo
       if (!FILE_TYPES.has(entry.type) && entry.type !== "Directory") {
         throw new InvalidInputError(`archive entry ${JSON.stringify(entry.path)}: ${entry.type} entries are not allowed`);
       }
-      resolveInside(root, entry.path.replace(/\/+$/, "") || ".");
+      const path = entry.path.replace(/^(\.\/)+/, "").replace(/\/+$/, "");
+      // "tar -C dir ." writes the root itself as "./".
+      if ((path === "" || path === ".") && entry.type === "Directory") continue;
+      resolveInside(root, path);
     }
   } catch (err) {
     if (err instanceof InvalidInputError) throw err;

@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–9 done (last commit: `feat(workspace): cookie-guarded preview proxy`). **Resume at Task 10 (workspace image).** It also covers a `docker build` of the template's Dockerfile, which needs a generated `package-lock.json` (see Rulings). Then Task 11 (deployment guide) and the final review of the whole plan. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first).
+**Status:** Tasks 1–10 done (last commit: `feat(workspace): preview workspace image`). **Resume at Task 11 (deployment guide)**, then the final review of the whole plan. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first). Docker on this machine is Docker Desktop through `docker.exe`; start it with `docker.exe desktop start`.
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -361,7 +361,7 @@
 
 ---
 
-### Task 10: Workspace image
+### Task 10: Workspace image ✅
 
 **Files:**
 - Create: `workspace/Dockerfile`, `workspace/entrypoint.sh`, `.dockerignore`
@@ -373,15 +373,15 @@ The image is built from the repo root:
 
 `entrypoint.sh` links `/workspace/app/node_modules` → `/opt/template/node_modules` if it is absent, then execs `node /opt/agent/dist/main.js`. The agent listens on `PORT ?? 8080` with `projectDir=/workspace/app`, and runs as `USER node`.
 
-- [ ] **Step 1:** Write the Dockerfile and entrypoint.
-- [ ] **Step 2:** Verify:
+- [x] **Step 1:** Write the Dockerfile and entrypoint.
+- [x] **Step 2:** Verify:
   1. Run `docker build -f workspace/Dockerfile -t studio-workspace:dev .`. Expected: the build succeeds.
   2. Run `docker run --rm -d -p 18080:8080 -e WORKSPACE_TOKEN=t --name ws studio-workspace:dev`, then `tar czf - -C templates/ts-react-hono --exclude node_modules . | curl -s -o /dev/null -w '%{http_code}' -X PUT -H 'Authorization: Bearer t' --data-binary @- localhost:18080/_ws/tree`. Expected: `204`.
   3. Run `curl -s -H 'Authorization: Bearer t' localhost:18080/_ws/files`. Expected: the list includes `rcs-app.yaml`.
   4. Run `docker rm -f ws`.
 
   If Docker is unavailable, record that in the Status line and leave Step 2 unticked.
-- [ ] **Step 3:** Commit: `feat(workspace): preview workspace image`.
+- [x] **Step 3:** Commit: `feat(workspace): preview workspace image`.
 
 ---
 
@@ -453,3 +453,12 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
 - **Task 8:** the dev process and exec commands run in their own process group, so stop, restart and timeout kill the whole tree that `npm run dev` starts. The dev process is not restarted automatically when it crashes: the exit appears in the logs and studio calls `/_ws/restart`. *Cost if wrong:* a crashed preview stays down until the next restart or upload.
 - **Task 9:** the `rcs_preview` cookie is `SameSite=None; Secure; Partitioned` by default, so it works when Studio shows the preview in an iframe, even if Studio and the workspace are on different sites. `PREVIEW_COOKIE_SECURE=false` switches it to `SameSite=Lax` for plain-HTTP setups. *Cost if wrong:* SameSite=None lets other sites send requests carrying the cookie to the preview. That reaches only the throwaway preview app and its throwaway data.
 - **Task 9:** codes and sessions live in memory, so a restarted workspace pod needs a new link from Studio. Expired codes and sessions are pruned on each link and login. A failed upstream (Vite still starting) answers 502 with "The preview is starting". Upgrades on `/_ws` are destroyed, never proxied. `createAgent` also returns `preview` (additive).
+- **Task 10:** the workspace image runs `npm ci` against the monorepo lockfile, then copies that `node_modules` to `/opt/template/node_modules`, with the workspace links replaced by the built SDK. This keeps lockfile pinning and avoids a second registry resolution. `/opt/template` is owned by `node`, because Vite writes its cache there through the app's `node_modules` symlink. The agent resolves `tar` and `http-proxy-3` through `/opt/agent/node_modules → /opt/template/node_modules`. Image size: 410 MB.
+- **Task 10 (bug found by the container check):** `tar -C dir .` archives start with a `./` entry for the root itself, and the agent refused it (400). It is now skipped as a directory entry. Test: `accepts the ./-prefixed archives that tar -C dir . writes` (RED, then GREEN).
+- **Task 10 verification (2026-12-08, Docker 29.9.3):**
+  - `docker build` succeeded.
+  - Tree upload returned 204, and `/_ws/files` lists the template.
+  - A real preview session through the proxy served the Vite HTML (React refresh), `/src/main.tsx`, the prebundled deps and `/api/me`.
+  - The SSE logs showed both dev processes.
+  - `exec` of `typecheck`, `test` (7/7) and `build` all exited 0 inside the container.
+- **Template Dockerfile verified (2026-12-08):** in a temporary copy, with `@rcs/sdk` set to a packed tarball and a generated `package-lock.json`, the template image built (265 MB), runs as `node`, and serves `/api/me`, `POST /api/notes` and the SPA. The only change in the copy was adding the tarball to the dependency layer's `COPY`. In real repos `@rcs/sdk` comes from the registry, which confirms the plan-3 rule above (pin the version and generate the lockfile).

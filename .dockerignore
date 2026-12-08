@@ -1,0 +1,8 @@
+.git
+.superpowers
+docs
+**/node_modules
+**/dist
+**/.data
+**/.test-*
+*.log
