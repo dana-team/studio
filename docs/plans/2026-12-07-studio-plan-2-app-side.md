@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–11 done (last commit: `docs: deployment guide (initial)`). **Resume at the final review of the whole plan**: a fresh reviewer over every plan-2 commit, checked against the Review Focus list, then one fix pass. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first). Docker on this machine is Docker Desktop through `docker.exe`; start it with `docker.exe desktop start`.
+**Status:** Tasks 1–11 done (last commit: `docs: deployment guide (initial)`). **Final review in progress** (2026-12-08): a fresh reviewer agent is reviewing `d053c20..25badbd` against the Review Focus. Its findings go in the "Final review" section below; then comes one fix pass, each fix test-first. If this session stops before that section exists, run the review again. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first). Docker on this machine is Docker Desktop through `docker.exe`; start it with `docker.exe desktop start`.
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
