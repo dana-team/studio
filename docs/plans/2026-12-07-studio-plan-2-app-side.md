@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–7 done (last commit: `feat(template): ts-react-hono app skeleton`). **Resume at Task 8 (workspace agent API).** Remaining after it: Task 9 (preview proxy), Task 10 (workspace image), Task 11 (deployment guide), then the final whole-plan review. Not yet verified: `docker build` of the template's Dockerfile; it needs a `package-lock.json`, which plan 3's Template adapter generates (see Rulings). Do it in Task 10 together with the workspace image. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first).
+**Status:** Tasks 1–8 done (last commit: `feat(workspace): agent API for tree, files, exec and logs`). **Resume at Task 9 (preview login and proxy).** Remaining after it: Task 10 (workspace image, plus `docker build` of the template Dockerfile, which needs a generated `package-lock.json`; see Rulings), Task 11 (deployment guide), then the final review of the whole plan. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first).
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -296,7 +296,7 @@
 
 ---
 
-### Task 8: Workspace agent API
+### Task 8: Workspace agent API ✅
 
 **Files:**
 - Create: `workspace/package.json`, `workspace/tsconfig.json`, `workspace/src/files.ts`, `workspace/src/exec.ts`, `workspace/src/logs.ts`, `workspace/src/api.ts`, `workspace/src/main.ts`
@@ -321,17 +321,17 @@
 - **Default `commands`** (in `main.ts`): `typecheck`, `test`, `build` and `install` map to `npm run typecheck`, `npm test`, `npm run build` and `npm install --prefer-offline`. The default `devCommand` is `npm run dev`.
 - Use the `tar` npm package for extraction. Its `filter`/`onentry` hooks do the pre-scan.
 
-- [ ] **Step 1: Write the failing tests** against a temp `projectDir`, with `devCommand` = a tiny node script that prints a line every 50 ms:
+- [x] **Step 1: Write the failing tests** against a temp `projectDir`, with `devCommand` = a tiny node script that prints a line every 50 ms:
   - `401 without token`.
   - `tree upload replaces files, keeps node_modules, restarts dev`.
   - `tree upload with ../evil, /abs, or a symlink entry → 400 and projectDir unchanged` (Review Focus 1).
   - `file PUT/GET/DELETE round-trip; PUT ../x → 400`.
   - `exec unknown command → 400; exec "typecheck" with a stub command returns exitCode and output`.
   - `logs SSE replays recent lines`.
-- [ ] **Step 2:** Run `npm test -w workspace`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `npm test -w workspace`. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(workspace): agent API for tree, files, exec and logs`.
+- [x] **Step 2:** Run `npm test -w workspace`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `npm test -w workspace`. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(workspace): agent API for tree, files, exec and logs`.
 
 ---
 
@@ -447,3 +447,7 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
 - **Task 7:** the template has its own self-contained `tsconfig.json` (Bundler resolution) and no lockfile in the monorepo. **Plan 3's Template adapter must** rewrite `"@rcs/sdk": "*"` to the published version and generate `package-lock.json` against the npm mirror before the first commit, because the Dockerfile runs `npm ci`. *Cost if wrong:* the image build fails on its first run.
 - **Task 7:** esbuild's postinstall is blocked by npm's `allowScripts`. It still works, because the postinstall only optimizes the binary path. Note this in the deployment guide (Task 11).
 - **Root scripts:** `npm test` and `npm run typecheck` run `build:sdk` first, because the template resolves `@rcs/sdk` from `sdk/dist`.
+- **Task 8:** `createAgent` also returns `close()`, which stops the dev process and the server (tests need it; additive). It is built on plain `node:http`, not Hono, because Task 9 proxies raw requests and WebSocket upgrades on the same server.
+- **Task 8:** a tree upload extracts into a staging directory inside `projectDir` and swaps in only after extraction succeeds, so a failed upload changes nothing. Entries under `node_modules/` are ignored; an empty archive is refused (400). Body limits: tree 100 MiB, file 10 MiB, exec JSON 64 KiB (413 above them).
+- **Task 8:** `resolveInside` also refuses paths whose nearest existing ancestor resolves, through a symlink (e.g. in `node_modules`), outside `projectDir`. Test: `refuses a file path that leaves the project through an existing symlink`, checked to fail with the check removed.
+- **Task 8:** the dev process and exec commands run in their own process group, so stop, restart and timeout kill the whole tree that `npm run dev` starts. The dev process is not restarted automatically when it crashes: the exit appears in the logs and studio calls `/_ws/restart`. *Cost if wrong:* a crashed preview stays down until the next restart or upload.

@@ -1,0 +1,25 @@
+{
+  "name": "@rcs/workspace",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Agent that runs inside an RCS Studio workspace Capp: receives the app tree, runs the dev server and allow-listed commands, and serves the preview.",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "dist/main.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "vitest run",
+    "start": "node dist/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  },
+  "dependencies": {
+    "tar": "^8.1.5"
+  }
+}
