@@ -6,6 +6,7 @@ Open-source, air-gap friendly app generation for the RCS stack. A user describes
 
 | Path | What |
 |---|---|
+| `cmd/studio/`, `internal/` | The studio API (Go): ports in `internal/ports`, adapters in `internal/adapters/<port>/<name>`, chosen by `driver` in the config (`config/studio.example.yaml`) |
 | `schema/` | `rcs-app.schema.json`, the single source of truth for each app's `rcs-app.yaml` |
 | `sdk/` | `@rcs/sdk`: the manifest loader, data API, auth, functions contract and preview helpers used by generated apps |
 | `templates/` | App skeletons the model edits (`ts-react-hono`) |
@@ -14,7 +15,7 @@ Open-source, air-gap friendly app generation for the RCS stack. A user describes
 | `docs/specs/` | Design spec |
 | `docs/plans/` | Implementation plans, with progress |
 
-The studio service itself (Go core and web UI) arrives with plans 3 and 4.
+The Go core is being built by plan 3; the web UI arrives with plan 4.
 
 ## Deploying
 
@@ -24,10 +25,11 @@ See the [deployment guide](docs/deployment.md).
 
 ## Development
 
-Requires Node 24 or later.
+Requires Node 24 or later and Go 1.27 or later.
 
 ```bash
 npm install
-npm test          # all workspaces
+npm test          # all npm workspaces
 npm run typecheck
+make test-go vet fmt-check   # the Go service (never `go test ./...`: it would walk node_modules)
 ```

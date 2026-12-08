@@ -77,17 +77,17 @@
 - Produces `internal/registry`: `func Register[T any](port, name string, f func(Deps, yaml.Node) (T, error))`, `func Build[T any](port, name string, d Deps, opts yaml.Node) (T, error)` (unknown name → error listing the registered names), and `type Deps struct { Config *config.Config; Backend *cappbackend.Client; Log *slog.Logger; Git ports.GitProvider }` (fields filled as wiring proceeds; Task 4 adds `Backend`).
 - Produces `internal/config`: `Load(path string, env func(string) string) (*Config, error)`. Each port section is `{driver: <name>, options: <yaml>}`. Top-level fields: `listen` (default `:8080`), `publicURL` (required), `cappBackend.url` (required), `cappBackend.timeout` (default 30s), `clusters[] {name, appHostname, workspaceHostname}` (templates with `{app}` and `{namespace}`), `registry {host, project}`, `cfunc {pool: studio-node, flavor: node}`, `nfs {server, exportPath, capacity}` (platform facts shared by prerequisites and the runtime), `agent {maxSteps: 60, maxCheckAttempts: 3, historyRounds: 10}`, and the port sections `store, model, git, accessSync, credentials, template, preview, builder, runtime, appAuth`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `TestLoad_Defaults`: a minimal file gives `Listen == ":8080"`, `Agent.MaxSteps == 60`, `Agent.MaxCheckAttempts == 3`.
   - `TestLoad_RequiresPublicURLAndBackend`: each missing → error naming the key.
   - `TestLoad_HostnameTemplatesNeedPlaceholders`: an `appHostname` without `{app}` → error.
   - `TestLoad_RejectsSecretsInFile`: a key named `apiKey`, `token` or `password` anywhere under a port's `options` → error "secrets come from environment variables".
   - `TestRegistry_BuildUnknownListsKnown`: register `fake` under port `model`; `Build("model","nope")` → error containing `fake`.
   - `TestRegistry_PassesOptions`: the factory receives the `options` node and decodes it.
-- [ ] **Step 2:** Run `go test ./internal/config/ ./internal/registry/` → FAIL (packages missing).
-- [ ] **Step 3:** Implement `config`, `registry`, the `ports` types above, `cmd/studio/main.go` (flags `--config`; loads config, builds the slog JSON logger, exits non-zero on a config error; wiring grows in later tasks) and `config/studio.example.yaml` (every key, commented).
-- [ ] **Step 4:** Run the tests, `go vet`, `gofmt -l .` → PASS, clean.
-- [ ] **Step 5:** Commit `feat(core): Go module, config, adapter registry and ports`.
+- [x] **Step 2:** Run `go test ./internal/config/ ./internal/registry/` → FAIL (packages missing).
+- [x] **Step 3:** Implement `config`, `registry`, the `ports` types above, `cmd/studio/main.go` (flags `--config`; loads config, builds the slog JSON logger, exits non-zero on a config error; wiring grows in later tasks) and `config/studio.example.yaml` (every key, commented).
+- [x] **Step 4:** Run the tests, `go vet`, `gofmt -l .` → PASS, clean.
+- [x] **Step 5:** Commit `feat(core): Go module, config, adapter registry and ports`.
 
 ---
 

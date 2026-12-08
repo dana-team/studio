@@ -1,0 +1,82 @@
+# RCS Studio configuration. Secrets are never set here: studio reads them from
+# environment variables (STUDIO_MODEL_API_KEY, STUDIO_GITLAB_TOKEN,
+# STUDIO_REGISTRY_PASSWORD, STUDIO_GIT_CLONE_TOKEN). See docs/deployment.md §8.
+
+listen: ":8080"                          # default :8080
+publicURL: https://studio.example.com    # required: studio's own URL (login broker issuer)
+
+cappBackend:
+  url: https://capp-backend.example.com  # required
+  timeout: 30s                           # default 30s
+
+# Clusters studio deploys to (names as capp-backend knows them).
+# {app} and {namespace} are substituted; each DNS label must stay <= 63 chars.
+clusters:
+  - name: cluster-a
+    appHostname: "{app}-{namespace}.apps.cluster-a.example.com"
+    workspaceHostname: "studio-ws-{app}-{namespace}.apps.cluster-a.example.com"
+
+# Image path: <host>/<project>/<cluster>/<namespace>/<app>:latest
+registry:
+  host: registry.example.com
+  project: rcs-apps                      # default rcs-apps
+
+cfunc:
+  pool: studio-node                      # default studio-node
+  flavor: node                           # default node; a capp-backend cfunc flavor
+
+nfs:                                     # app data (spec D8); required to publish
+  server: nfs.example.com
+  exportPath: /exports/rcs-apps
+  capacity: 1Gi
+
+agent:
+  maxSteps: 60                           # tool calls per round
+  maxCheckAttempts: 3                    # finish attempts per round
+  historyRounds: 10                      # earlier rounds sent to the model
+
+# Ports: each names an adapter (driver) and its options.
+store:
+  driver: sqlite
+  options:
+    path: /var/lib/studio/studio.db
+    journalMode: wal                     # wal (local disk) or delete (NFS)
+model:
+  driver: openai
+  options:
+    baseURL: https://llm.example.com/v1
+    model: coder
+git:
+  driver: gitlab
+  options:
+    url: https://gitlab.example.com
+    rootGroup: rcs-apps
+    keepMembers: [studio-bot, cfunc-bot]
+    groupSharePrefix: ""
+accessSync:
+  driver: namespace-gitlab
+credentials:
+  driver: shared
+  options:
+    registry: { host: registry.example.com, username: studio-robot }
+    git: { username: studio-clone }
+template:
+  driver: ts-react-hono
+  options:
+    dir: /opt/studio/templates/ts-react-hono
+    npmRegistry: https://npm.example.com/
+    baseImage: registry.example.com/mirror/node:24-alpine
+preview:
+  driver: workspace-capp
+  options:
+    image: registry.example.com/rcs/studio-workspace:0.1.0
+    size: medium
+    readyTimeout: 3m
+builder:
+  driver: imagebuild
+runtime:
+  driver: capp
+  options:
+    size: small
+appAuth:
+  driver: broker
