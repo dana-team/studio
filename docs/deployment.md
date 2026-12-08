@@ -320,7 +320,18 @@ Generated apps go into namespaces that already exist. On first use, studio check
 
 ## 8. Studio service configuration
 
-- **Studio API:** added by plan 3. This covers the model endpoint, the GitLab and registry settings, the Store, the CredentialProvider selection, and the workspace image reference.
+Studio reads one YAML file (`studio --config <path>`; every key is shown in [`config/studio.example.yaml`](../config/studio.example.yaml)) plus secrets from environment variables. A secret-looking key (`apiKey`, `token`, `password`, `secret`) under any adapter's `options` is refused at startup.
+
+Each integration is a *port* with an adapter chosen by `driver`, and adapter settings under `options`:
+
+```yaml
+store:
+  driver: sqlite
+  options: { path: /var/lib/studio/studio.db }
+```
+
+The subsections below (8.2 onwards) describe each port's POC adapter. They are filled in as plan 3 adds them.
+
 - **Login broker keys and JWKS:** added by plan 4. Generated apps read `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL` and `RCS_AUTH_LOGIN_URL` from it.
 - **Background functions:** added by plan 4 (access sync, idle workspace clean-up).
 
@@ -341,6 +352,20 @@ Studio sets these on every generated app. They are listed here so operators can 
 | `RCS_MANIFEST_PATH` | default `./rcs-app.yaml` | not used: the manifest is built into the bundle | default |
 
 Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `/_rcs/auth/callback` (login callback), `/api/me` (current user). On the workspace: `/_ws/*` (agent API) and `/_rcs/preview-login`.
+
+### 8.2 Store (`store`, driver `sqlite`)
+
+Studio's own state: the app index, sessions and their locks, chat rounds, the session event log, uncommitted edits, and publishes. Generated code lives in git, never here.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `path` | required | the database file, on a persistent volume |
+| `journalMode` | `wal` | `wal` on a local or block volume (RWO PVC); `delete` when the file is on NFS, where WAL is unsafe |
+
+- **Run exactly one studio replica.** SQLite has one writer, and session event fan-out is in memory (spec D12). Scaling out needs a shared Store adapter (e.g. Postgres) and a pub/sub; both are new adapters.
+- The schema is created and migrated at startup.
+- **Backup:** stop studio (scale to 0) and copy the file, or use `sqlite3 studio.db ".backup out.db"` while it runs.
+- Workspace tokens of active sessions are stored in it: protect the volume like a Secret.
 
 ---
 

@@ -129,17 +129,17 @@
   - `Store` methods: `CreateApp`, `GetApp(id)`, `ListApps(cluster, ns)`, `SetAppFunctions(id, []string)`; `CreateSession`, `GetSession(id)`, `UpdateSession(Session)`, `ActiveSessionFor(appID)`; `AcquireLock(appID, sessionID, owner string, ttl time.Duration, now time.Time) (Lock, bool, error)` (true when acquired or already held by this session; false returns the current holder); `ReleaseLock(appID, sessionID)`; `StartRound(sessionID, request) (Round, error)` (fails with `ErrRoundRunning` if one is `running`); `FinishRound(Round)`; `ListRounds(sessionID)`; `AppendEvent(sessionID, type string, data any) (Event, error)` (seq increases by 1 per session); `EventsAfter(sessionID string, seq int64) ([]Event, error)`; `PutOverlay(sessionID, path string, data []byte)`, `DeleteOverlay(sessionID, path)` (records a deletion), `Overlay(sessionID) (ports.Changes, error)`, `ClearOverlay(sessionID)`; `CreatePublish`, `UpdatePublish`, `GetPublish(id)`, `ListPublishes(appID)`. Errors `ErrNotFound`, `ErrExists`, `ErrRoundRunning`.
 - Options: `path` (required), `journalMode` (`wal` default; `delete` for NFS).
 
-- [ ] **Step 1: Write the failing tests** (each on a temp file):
+- [x] **Step 1: Write the failing tests** (each on a temp file):
   - `TestLock_SecondSessionDenied` / `TestLock_SameSessionRenews` / `TestLock_ExpiredTakenOver` (Review Focus 4): with an injected `now`.
   - `TestLock_Concurrent`: 20 goroutines acquire for different sessions at once → exactly one true.
   - `TestStartRound_OneAtATime` (Review Focus 4).
   - `TestEvents_SeqAndAfter`: three appends → seq 1,2,3; `EventsAfter(…,1)` returns 2 and 3.
   - `TestOverlay_WriteDeleteClear`: write a, write b, delete b, delete c → `Changes{Write:{a}, Delete:[b,c]}`; clear → empty.
   - `TestApp_DuplicateIsErrExists`, `TestReopen_KeepsData` (migrations run twice without error).
-- [ ] **Step 2:** Run `go test ./internal/adapters/store/sqlite/` → FAIL.
-- [ ] **Step 3:** Implement with `modernc.org/sqlite`, `busy_timeout=10000`, one `*sql.DB` with `SetMaxOpenConns(1)` (single writer; the service runs one replica, spec D12). Register as `store`/`sqlite`.
-- [ ] **Step 4:** Run → PASS. Add the Store section to `docs/deployment.md` §8 (PVC, `journalMode`, single replica, backup = copy the file while studio is stopped).
-- [ ] **Step 5:** Commit `feat(core): SQLite store for apps, sessions, locks, rounds, events and publishes`.
+- [x] **Step 2:** Run `go test ./internal/adapters/store/sqlite/` → FAIL.
+- [x] **Step 3:** Implement with `modernc.org/sqlite`, `busy_timeout=10000`, one `*sql.DB` with `SetMaxOpenConns(1)` (single writer; the service runs one replica, spec D12). Register as `store`/`sqlite`.
+- [x] **Step 4:** Run → PASS. Add the Store section to `docs/deployment.md` §8 (PVC, `journalMode`, single replica, backup = copy the file while studio is stopped).
+- [x] **Step 5:** Commit `feat(core): SQLite store for apps, sessions, locks, rounds, events and publishes`.
 
 ---
 

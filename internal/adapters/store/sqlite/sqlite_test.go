@@ -1,0 +1,207 @@
+package sqlite
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/dana-team/studio/internal/ports"
+)
+
+var ctx = context.Background()
+
+func open(t *testing.T) (*Store, string) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "studio.db")
+	s, err := Open(Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s, path
+}
+
+var t0 = time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+
+func TestLock_SecondSessionDenied(t *testing.T) {
+	s, _ := open(t)
+	if _, ok, err := s.AcquireLock(ctx, "c/n/a", "s1", "alice", 2*time.Minute, t0); !ok || err != nil {
+		t.Fatalf("first: %v %v", ok, err)
+	}
+	held, ok, err := s.AcquireLock(ctx, "c/n/a", "s2", "bob", 2*time.Minute, t0.Add(time.Minute))
+	if ok || err != nil || held.Owner != "alice" || held.SessionID != "s1" || !held.ExpiresAt.Equal(t0.Add(2*time.Minute)) {
+		t.Fatalf("second: %+v %v %v", held, ok, err)
+	}
+}
+
+func TestLock_SameSessionRenews(t *testing.T) {
+	s, _ := open(t)
+	s.AcquireLock(ctx, "c/n/a", "s1", "alice", 2*time.Minute, t0)
+	l, ok, err := s.AcquireLock(ctx, "c/n/a", "s1", "alice", 2*time.Minute, t0.Add(90*time.Second))
+	if !ok || err != nil || !l.ExpiresAt.Equal(t0.Add(210*time.Second)) {
+		t.Fatalf("renew: %+v %v %v", l, ok, err)
+	}
+}
+
+func TestLock_ExpiredTakenOver(t *testing.T) {
+	s, _ := open(t)
+	s.AcquireLock(ctx, "c/n/a", "s1", "alice", 2*time.Minute, t0)
+	l, ok, err := s.AcquireLock(ctx, "c/n/a", "s2", "bob", 2*time.Minute, t0.Add(3*time.Minute))
+	if !ok || err != nil || l.Owner != "bob" {
+		t.Fatalf("takeover: %+v %v %v", l, ok, err)
+	}
+	if err := s.ReleaseLock(ctx, "c/n/a", "s1"); err != nil { // the old holder's release does nothing
+		t.Fatal(err)
+	}
+	if held, ok, _ := s.AcquireLock(ctx, "c/n/a", "s3", "carol", 2*time.Minute, t0.Add(3*time.Minute)); ok || held.Owner != "bob" {
+		t.Fatalf("release by old holder removed the new lease: %+v", held)
+	}
+}
+
+func TestLock_Concurrent(t *testing.T) {
+	s, _ := open(t)
+	var won atomic.Int32
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, ok, err := s.AcquireLock(ctx, "c/n/a", string(rune('a'+i)), "u", time.Minute, t0)
+			if err != nil {
+				t.Error(err)
+			}
+			if ok {
+				won.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	if won.Load() != 1 {
+		t.Fatalf("%d sessions acquired the lock", won.Load())
+	}
+}
+
+func TestStartRound_OneAtATime(t *testing.T) {
+	s, _ := open(t)
+	r, err := s.StartRound(ctx, "s1", "build it")
+	if err != nil || r.N != 1 || r.Status != ports.RoundRunning {
+		t.Fatalf("first: %+v %v", r, err)
+	}
+	if _, err := s.StartRound(ctx, "s1", "again"); !errors.Is(err, ports.ErrRoundRunning) {
+		t.Fatalf("second: %v", err)
+	}
+	r.Status, r.CommitSHA = ports.RoundCommitted, "abc"
+	if err := s.FinishRound(ctx, r); err != nil {
+		t.Fatal(err)
+	}
+	r2, err := s.StartRound(ctx, "s1", "next")
+	if err != nil || r2.N != 2 {
+		t.Fatalf("third: %+v %v", r2, err)
+	}
+	rounds, _ := s.ListRounds(ctx, "s1")
+	if len(rounds) != 2 || rounds[0].CommitSHA != "abc" || rounds[0].EndedAt == nil {
+		t.Fatalf("rounds: %+v", rounds)
+	}
+}
+
+func TestEvents_SeqAndAfter(t *testing.T) {
+	s, _ := open(t)
+	for _, typ := range []string{"a", "b", "c"} {
+		if _, err := s.AppendEvent(ctx, "s1", typ, map[string]string{"k": typ}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.AppendEvent(ctx, "s2", "other", nil)
+	ev, err := s.EventsAfter(ctx, "s1", 1)
+	if err != nil || len(ev) != 2 || ev[0].Seq != 2 || ev[1].Type != "c" || string(ev[1].Data) != `{"k":"c"}` {
+		t.Fatalf("after 1: %+v %v", ev, err)
+	}
+}
+
+func TestOverlay_WriteDeleteClear(t *testing.T) {
+	s, _ := open(t)
+	s.PutOverlay(ctx, "s1", "a", []byte("A"))
+	s.PutOverlay(ctx, "s1", "b", []byte("B"))
+	s.DeleteOverlay(ctx, "s1", "b")
+	s.DeleteOverlay(ctx, "s1", "c")
+	ch, err := s.Overlay(ctx, "s1")
+	slices.Sort(ch.Delete)
+	if err != nil || len(ch.Write) != 1 || string(ch.Write["a"]) != "A" || !slices.Equal(ch.Delete, []string{"b", "c"}) {
+		t.Fatalf("overlay: %+v %v", ch, err)
+	}
+	s.PutOverlay(ctx, "s1", "c", []byte("C")) // a write after a delete wins
+	if ch, _ := s.Overlay(ctx, "s1"); string(ch.Write["c"]) != "C" || slices.Contains(ch.Delete, "c") {
+		t.Fatalf("rewrite: %+v", ch)
+	}
+	s.ClearOverlay(ctx, "s1")
+	if ch, _ := s.Overlay(ctx, "s1"); len(ch.Write) != 0 || len(ch.Delete) != 0 {
+		t.Fatalf("cleared: %+v", ch)
+	}
+}
+
+func app() ports.App {
+	return ports.App{ID: "c/n/a", Cluster: "c", Namespace: "n", Name: "a", CloneURL: "https://g/a.git", Template: "ts-react-hono", TemplateVersion: "1", CreatedBy: "alice", CreatedAt: t0}
+}
+
+func TestApp_DuplicateIsErrExists(t *testing.T) {
+	s, _ := open(t)
+	if err := s.CreateApp(ctx, app()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CreateApp(ctx, app()); !errors.Is(err, ports.ErrExists) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := s.GetApp(ctx, "x/y/z"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("got %v", err)
+	}
+	s.SetAppFunctions(ctx, "c/n/a", []string{"a-daily"})
+	got, _ := s.GetApp(ctx, "c/n/a")
+	list, _ := s.ListApps(ctx, "c", "n")
+	if got.CloneURL != "https://g/a.git" || !got.CreatedAt.Equal(t0) || got.Functions[0] != "a-daily" || len(list) != 1 {
+		t.Fatalf("got %+v %+v", got, list)
+	}
+}
+
+func TestSessionsAndPublishes(t *testing.T) {
+	s, _ := open(t)
+	sess := ports.Session{ID: "s1", AppID: "c/n/a", Owner: "alice", Status: ports.SessionActive, CreatedAt: t0, LastSeen: t0}
+	s.CreateSession(ctx, sess)
+	sess.DraftHead = "abc"
+	s.UpdateSession(ctx, sess)
+	if got, err := s.ActiveSessionFor(ctx, "c/n/a"); err != nil || got.DraftHead != "abc" {
+		t.Fatalf("active: %+v %v", got, err)
+	}
+	sess.Status = ports.SessionEnded
+	s.UpdateSession(ctx, sess)
+	if _, err := s.ActiveSessionFor(ctx, "c/n/a"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("ended session still active: %v", err)
+	}
+	p := ports.Publish{ID: "p1", AppID: "c/n/a", Kind: "publish", CommitSHA: "abc", Phase: ports.PublishBuilding, StartedBy: "alice", StartedAt: t0, UpdatedAt: t0}
+	s.CreatePublish(ctx, p)
+	p.Phase = ports.PublishLive
+	s.UpdatePublish(ctx, p)
+	got, err := s.GetPublish(ctx, "p1")
+	list, _ := s.ListPublishes(ctx, "c/n/a")
+	if err != nil || got.Phase != ports.PublishLive || len(list) != 1 {
+		t.Fatalf("publish: %+v %v", got, err)
+	}
+}
+
+func TestReopen_KeepsData(t *testing.T) {
+	s, path := open(t)
+	s.CreateApp(ctx, app())
+	s.Close()
+	s2, err := Open(Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s2.Close()
+	if _, err := s2.GetApp(ctx, "c/n/a"); err != nil {
+		t.Fatal(err)
+	}
+}

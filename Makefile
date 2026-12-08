@@ -3,7 +3,7 @@ GO_PKGS := ./cmd/... ./internal/... ./schema/...
 .PHONY: test-go vet fmt-check build
 
 test-go:
-	go test $(GO_PKGS)
+	go test -race $(GO_PKGS)
 
 vet:
 	go vet $(GO_PKGS)
