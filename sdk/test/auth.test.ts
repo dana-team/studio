@@ -109,7 +109,7 @@ describe("broker mode", () => {
     expect(cookie).toMatch(/Max-Age=(59\d|600)/);
   });
 
-  it.each(["https://evil.example/x", "//evil.example/x", "/\\evil.example"])("redirects an off-site return %s to /", async (ret) => {
+  it.each(["https://evil.example/x", "//evil.example/x", "/\\evil.example", "/\t/evil.example", "/\n/evil.example", "/\r/x", "/\u0000/x", "/\x7f/x"])("redirects an off-site return %j to /", async (ret) => {
     const res = await app(m).request(`/_rcs/auth/callback?token=${await token()}&return=${encodeURIComponent(ret)}`);
     expect(res.headers.get("location")).toBe("/");
   });

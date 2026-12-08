@@ -479,7 +479,7 @@ A fresh reviewer agent reviewed `d053c20..25badbd` against the plan, the spec an
 
 ### Fix pass (Important, re-graded by effect)
 
-- [ ] **F1. Open redirect in the auth callback** (`sdk/src/auth.ts` `safeReturn`): `return=/%09/evil.example` survives as `/\t/evil.example`, which browsers read as `//evil.example`. `%0A` makes the callback answer 500.
+- [x] **F1. Open redirect in the auth callback** (`sdk/src/auth.ts` `safeReturn`): `return=/%09/evil.example` survives as `/\t/evil.example`, which browsers read as `//evil.example`. `%0A` makes the callback answer 500. *Fixed:* control characters are refused, and the value must keep a fixed origin when parsed as a URL. Test: `redirects an off-site return %j to /` (8 cases, 5 RED → GREEN).
 - [ ] **F2. Concurrent tree uploads empty the project** (`workspace/src/files.ts` swap loop deletes the other upload's staging directory and files). Fix: serialize agent mutations (tree, restart, file writes), and have the swap skip every `.rcs-staging-*`.
 - [ ] **F3. Overlapping restarts orphan dev servers** (`workspace/src/logs.ts`: `stop()` clears `child` before the exit, so a second restart starts a process that is never tracked). Also: after the leader exits, SIGKILL the group to sweep stragglers.
 - [ ] **F4. File writes through a dangling symlink leave the project** (`resolveInside` follows links with `existsSync`). Fix: refuse any symlink component of the path (`lstat` walk).

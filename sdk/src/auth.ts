@@ -37,10 +37,24 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
   return value;
 }
 
-/** A same-origin relative path, or "/". */
+const BASE = "http://app.invalid";
+
+/**
+ * A same-origin path to return to after login, or "/". Browsers drop tabs and
+ * newlines and read "\\" as "/" before resolving a Location, so a value with a
+ * control character is refused, and the rest must keep a fixed origin when
+ * resolved as a URL.
+ */
 function safeReturn(value: string | undefined): string {
-  if (!value || !value.startsWith("/") || value.startsWith("//") || value.includes("\\")) return "/";
-  return value;
+  if (!value || !value.startsWith("/") || /[\x00-\x1f\x7f]/.test(value)) return "/";
+  let url: URL;
+  try {
+    url = new URL(value, BASE);
+  } catch {
+    return "/";
+  }
+  if (url.origin !== BASE) return "/";
+  return `${url.pathname}${url.search}${url.hash}`;
 }
 
 function allowed(user: User, auth: Manifest["spec"]["auth"]): boolean {
