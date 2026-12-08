@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–11 done. **Final review done (2026-12-08); fix pass in progress.** Work through "Final review → Fix pass" below, in order; each fix is test-first and gets its line ticked with the test name. After the last fix: rebuild and smoke-test the workspace image, then mark plan 2 complete. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first). Docker on this machine is Docker Desktop through `docker.exe`; start it with `docker.exe desktop start`.
+**Status:** ✅ **Plan 2 complete (2026-12-08).** Tasks 1–11 done; final review done; fix pass F1–F4, F6–F8 done, each test-first (root `npm test`: sdk 83, workspace 29, template 11; typecheck clean). The workspace image was rebuilt and checked in a container: 3 concurrent tree uploads and 2 overlapping restarts all returned 204 and left one dev process group with one Vite, and the preview served the app and `/api/me`. **Next: write plan 3 (studio Go core).** Its inputs: the rulings and deferred minors below, R5 (the session design → plan 4), and the extension points in `docs/deployment.md`.
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
