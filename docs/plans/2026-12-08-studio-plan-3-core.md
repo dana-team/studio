@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Plan written (2026-12-08), awaiting the user's review. Nothing implemented yet.
+**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks.
 
 **Goal:** Build the `studio` service: a Go API that lets a logged-in capp-backend user create an app in one of their namespaces, edit it by chat with a coding model against a live preview workspace, commit every round to git, and publish it as a Capp (plus cfunc functions) built by an ImageBuild.
 
