@@ -1,0 +1,29 @@
+apiVersion: studio.rcs.dana.io/v1alpha1
+kind: App
+metadata:
+  name: tickets
+spec:
+  template: { name: ts-react-hono, version: "1" }
+  service:
+    port: 8080
+    size: small
+    env:
+      - { name: GREETING, value: hello }
+  functions:
+    - name: webhook
+      triggers:
+        - { type: http, method: POST, path: /hook }
+    - name: daily
+      triggers:
+        - { type: cron, schedule: "@daily" }
+  entities:
+    - name: Ticket
+      fields:
+        title: { type: string, required: true }
+        status: { type: string, enum: [open, closed] }
+        openedAt: { type: datetime }
+        meta: { type: json }
+  auth:
+    enabled: true
+    allowedUsers: [alice]
+    allowedGroups: [team-a]

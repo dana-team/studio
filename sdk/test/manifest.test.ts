@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { loadManifest, ManifestError, parseManifest } from "../src/manifest.js";
 
 const valid = `
@@ -130,6 +132,19 @@ describe("loadManifest", () => {
       expect(loadManifest().metadata.name).toBe("tickets");
     } finally {
       delete process.env.RCS_MANIFEST_JSON;
+    }
+  });
+
+  // The same files are checked by studio's Go validator (internal/manifest), so the two cannot drift apart.
+  it("agrees with the shared fixtures", () => {
+    const root = join(import.meta.dirname, "..", "..", "schema", "testdata");
+    for (const file of readdirSync(join(root, "valid"))) {
+      expect(() => parseManifest(readFileSync(join(root, "valid", file), "utf8")), file).not.toThrow();
+    }
+    for (const file of readdirSync(join(root, "invalid"))) {
+      const text = readFileSync(join(root, "invalid", file), "utf8");
+      const expected = text.split("\n")[0]!.replace("# expect: ", "");
+      expect(issuesOf(text).join("\n"), file).toContain(expected);
     }
   });
 });

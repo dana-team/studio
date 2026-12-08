@@ -1,0 +1,8 @@
+# expect: additional properties
+apiVersion: studio.rcs.dana.io/v1alpha1
+kind: App
+metadata:
+  name: app
+spec:
+  template: { name: ts-react-hono, version: "1" }
+extra: 1

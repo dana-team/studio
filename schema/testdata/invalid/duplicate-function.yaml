@@ -1,0 +1,12 @@
+# expect: duplicate function "daily"
+apiVersion: studio.rcs.dana.io/v1alpha1
+kind: App
+metadata:
+  name: app
+spec:
+  template: { name: ts-react-hono, version: "1" }
+  functions:
+    - name: daily
+      triggers: [{ type: cron, schedule: "@daily" }]
+    - name: daily
+      triggers: [{ type: cron, schedule: "@hourly" }]

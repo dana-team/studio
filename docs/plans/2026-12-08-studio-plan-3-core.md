@@ -104,16 +104,16 @@
   - `func Parse(data []byte) (*Manifest, error)`: YAML → JSON → schema validation (`jsonschema/v6`, draft 2020-12) → the code checks the SDK makes (reserved fields `id`, `createdAt`, `updatedAt`; every `Object.prototype` name — hard-code the list `constructor, hasOwnProperty, isPrototypeOf, propertyIsEnumerable, toLocaleString, toString, valueOf, __proto__, __defineGetter__, __defineSetter__, __lookupGetter__, __lookupSetter__`; duplicate entity names; duplicate function names). Returns `*ValidationError{Issues []string}`.
   - `func AddEntity(src []byte, e Entity) ([]byte, error)` and `func AddFunction(src []byte, f Function) ([]byte, error)`: edit the YAML node tree (comments kept), then `Parse` the result; any issue → error, source unchanged.
 
-- [ ] **Step 1: Write the fixtures and the failing tests.**
+- [x] **Step 1: Write the fixtures and the failing tests.**
   - Fixtures: `valid/template.yaml` (the template's `rcs-app.yaml`), `valid/full.yaml` (service, two functions, http + cron, auth lists); `invalid/` one each for: unknown top-level key, wrong apiVersion, bad app name `Bad_Name`, reserved field `id`, prototype field `constructor`, duplicate entity, duplicate function, http trigger without `path`, field type `date`.
   - `TestParse_Fixtures`: every `valid/` parses; every `invalid/` fails with an issue containing its `# expect:` text.
   - `TestAddEntity_KeepsCommentsAndValidates`: adding `Ticket{title: string required}` to the template keeps the header comment; adding an entity named `Note` again → error, and the returned bytes are nil.
   - `TestAddFunction_Validates`: a cron function is added; a function with zero triggers → error.
   - SDK: `"agrees with the shared fixtures"` iterates `../../schema/testdata`.
-- [ ] **Step 2:** Run `go test ./internal/manifest/ ./schema/` and `npm test -w sdk` → Go FAIL (package missing); SDK may already pass — if it fails on a fixture, the SDK and Go disagree: stop and fix the fixture or the side that is wrong.
-- [ ] **Step 3:** Implement `schema/schema.go` and `internal/manifest`.
-- [ ] **Step 4:** Run both suites → PASS.
-- [ ] **Step 5:** Commit `feat(core): rcs-app.yaml validation in Go, fixtures shared with the SDK`.
+- [x] **Step 2:** Run `go test ./internal/manifest/ ./schema/` and `npm test -w sdk` → Go FAIL (package missing); SDK may already pass — if it fails on a fixture, the SDK and Go disagree: stop and fix the fixture or the side that is wrong.
+- [x] **Step 3:** Implement `schema/schema.go` and `internal/manifest`.
+- [x] **Step 4:** Run both suites → PASS.
+- [x] **Step 5:** Commit `feat(core): rcs-app.yaml validation in Go, fixtures shared with the SDK`.
 
 ---
 

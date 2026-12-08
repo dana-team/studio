@@ -1,0 +1,7 @@
+# expect: /metadata/name
+apiVersion: studio.rcs.dana.io/v1alpha1
+kind: App
+metadata:
+  name: Bad_Name
+spec:
+  template: { name: ts-react-hono, version: "1" }

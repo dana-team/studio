@@ -1,0 +1,10 @@
+# expect: /spec/functions/0/triggers/0
+apiVersion: studio.rcs.dana.io/v1alpha1
+kind: App
+metadata:
+  name: app
+spec:
+  template: { name: ts-react-hono, version: "1" }
+  functions:
+    - name: hook
+      triggers: [{ type: http, method: POST }]

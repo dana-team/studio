@@ -1,6 +1,10 @@
 package ports
 
-import "context"
+import (
+	"context"
+
+	"github.com/dana-team/studio/internal/manifest"
+)
 
 // Build phases.
 const (
@@ -38,6 +42,7 @@ type Deploy struct {
 	Ref               RepoRef
 	Repo              Repo
 	Revision          string
+	Manifest          *manifest.Manifest
 	Image             string
 	PreviousFunctions []string
 }

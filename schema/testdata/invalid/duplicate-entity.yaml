@@ -1,0 +1,12 @@
+# expect: duplicate entity "Note"
+apiVersion: studio.rcs.dana.io/v1alpha1
+kind: App
+metadata:
+  name: app
+spec:
+  template: { name: ts-react-hono, version: "1" }
+  entities:
+    - name: Note
+      fields: { title: { type: string } }
+    - name: Note
+      fields: { body: { type: string } }
