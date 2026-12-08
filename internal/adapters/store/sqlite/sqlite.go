@@ -107,7 +107,9 @@ func parseTS(v string) time.Time {
 	return t
 }
 
-func isUnique(err error) bool { return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed") }
+func isUnique(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed")
+}
 
 func notFound(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
