@@ -5,7 +5,8 @@ coding agent follows them strictly.
 
 1. Work inside this skeleton: `server/`, `web/`, `shared/`, `functions/`,
    `rcs-app.yaml`, `test/`. Do not change `scripts/`, `Dockerfile`,
-   `tsconfig.json` or `web/vite.config.ts`.
+   `tsconfig.json`, `web/vite.config.ts` or the server entry points
+   (`server/main.ts`, `server/production.ts`, `server/dev.ts`).
 2. All data access goes through `@rcs/sdk/data` (`data.entity<T>("Name")`).
    Do not open files or databases directly, and do not keep data in memory
    between requests.
@@ -18,6 +19,15 @@ coding agent follows them strictly.
    `functions/<name>/index.ts` as `export default defineFunction(async (req) => ...)`
    from `@rcs/sdk/functions`, and run `npm run build` so its bundle is committed.
    A function bundle must stay under 256 KiB.
+   - **HTTP functions are public webhooks, not part of the app's API.** In
+     production they run on RCS functions at their own URL, with no app login
+     and no `/api/me` user. The app itself has no `/_fn/*` routes: they exist
+     only in the preview. The web app must never call `/_fn/*`. Put anything
+     the UI needs under `/api/*` in `server/app.ts`, and keep functions for
+     work triggered from outside (webhooks) or on a schedule (cron).
+   - `req.trigger === "cron"` comes from a request header. It is not proof
+     that the scheduler called the function, so don't rely on it for
+     security decisions.
 5. Keep `GET /api/me`, the `rcsAuth()` middleware and the `/_rcs/data` mount
    in `server/app.ts`. Never remove or weaken authentication.
 6. API routes live under `/api/`. The web app calls them with relative URLs.

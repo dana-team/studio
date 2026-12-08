@@ -10,7 +10,7 @@ it here or in Studio.
 |------|------|
 | `rcs-app.yaml` | The app's manifest: entities (data), functions, who may sign in. Studio deploys from it. |
 | `server/app.ts` | The HTTP API (Hono). `createApp()` is shared by production and dev. |
-| `server/main.ts` | Production entry: API + built web app on `PORT` (8080). |
+| `server/production.ts`, `server/main.ts` | Production: API + built web app on `PORT` (8080). |
 | `server/dev.ts` | Dev/preview entry: API + functions on 127.0.0.1:3001. |
 | `web/` | The React app (Vite). |
 | `shared/entities.ts` | One TypeScript interface per entity in `rcs-app.yaml`. |
@@ -25,6 +25,10 @@ npm test
 npm run build      # dist/web, dist/server.js, functions/*/dist/index.js
 npm start          # production server
 ```
+
+Functions are public webhooks and cron jobs: in production they run on RCS
+functions at their own URL, without the app's login. `/_fn/*` exists only in
+the preview, so the web app must call `/api/*` routes, never `/_fn/*`.
 
 **Run `npm run build` before pushing any function change** and commit
 `functions/<name>/dist/index.js`. RCS functions run the committed bundle as-is;

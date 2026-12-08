@@ -10,6 +10,11 @@ export interface FnRequest {
   /** Lower-case header names. */
   headers: Record<string, string>;
   body: unknown;
+  /**
+   * "cron" when the request carries Fission's X-Fission-Timer-Name header.
+   * Any HTTP caller can send that header, so this is not proof that the
+   * scheduler made the call: never base an access decision on it.
+   */
   trigger: "http" | "cron";
 }
 
