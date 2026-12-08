@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–11 done (last commit: `docs: deployment guide (initial)`). **Final review in progress** (2026-12-08): a fresh reviewer agent is reviewing `d053c20..25badbd` against the Review Focus. Its findings go in the "Final review" section below; then comes one fix pass, each fix test-first. If this session stops before that section exists, run the review again. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first). Docker on this machine is Docker Desktop through `docker.exe`; start it with `docker.exe desktop start`.
+**Status:** Tasks 1–11 done. **Final review done (2026-12-08); fix pass in progress.** Work through "Final review → Fix pass" below, in order; each fix is test-first and gets its line ticked with the test name. After the last fix: rebuild and smoke-test the workspace image, then mark plan 2 complete. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first). Docker on this machine is Docker Desktop through `docker.exe`; start it with `docker.exe desktop start`.
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -470,3 +470,47 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
 
   Commands are marked verified or not verified. The npm mirror list comes from the lockfile (155 packages), not from `npm ls`: the lockfile carries every platform's native binaries, which a mirror needs.
 - **Task 11 (finding for the final review):** function bundles load `node:sqlite` when the module loads, because `providerFromEnv` imports `SqliteProvider` statically. The cfunc Node flavor therefore needs Node ≥ 22.13. The guide states this. Making the import lazy would remove the requirement. *Cost if wrong:* functions fail to start on an older Fission Node image.
+
+---
+
+## Final review (2026-12-08)
+
+A fresh reviewer agent reviewed `d053c20..25badbd` against the plan, the spec and the Review Focus. Verdict: **with fixes**. Nothing Critical. Root `npm test` and `npm run typecheck` were green. Probe scripts: `/tmp/claude-1000/s/657907615849/scratchpad/review/`.
+
+### Fix pass (Important, re-graded by effect)
+
+- [ ] **F1. Open redirect in the auth callback** (`sdk/src/auth.ts` `safeReturn`): `return=/%09/evil.example` survives as `/\t/evil.example`, which browsers read as `//evil.example`. `%0A` makes the callback answer 500.
+- [ ] **F2. Concurrent tree uploads empty the project** (`workspace/src/files.ts` swap loop deletes the other upload's staging directory and files). Fix: serialize agent mutations (tree, restart, file writes), and have the swap skip every `.rcs-staging-*`.
+- [ ] **F3. Overlapping restarts orphan dev servers** (`workspace/src/logs.ts`: `stop()` clears `child` before the exit, so a second restart starts a process that is never tracked). Also: after the leader exits, SIGKILL the group to sweep stragglers.
+- [ ] **F4. File writes through a dangling symlink leave the project** (`resolveInside` follows links with `existsSync`). Fix: refuse any symlink component of the path (`lstat` walk).
+- [ ] **F6. `Object.prototype` names bypass the unknown-field check** (`validate.ts` `spec.fields[field]`, `sqlite.ts` `COLUMNS[field]`): `toString`, `hasOwnProperty` and `__proto__` are accepted and stored, and a field named `constructor` breaks queries. Fix: `Object.hasOwn`, and reserve prototype names in `parseManifest`.
+- [ ] **F7. Function bundles load `node:sqlite` eagerly**, which forces Node ≥ 22.13 Fission images. Fix: load it in `SqliteProvider`'s constructor through `process.getBuiltinModule`; relax the requirement in the deployment guide.
+- [ ] **F8. Functions behave differently in preview and production:** `/_fn/*` exists only in preview, and production falls through to the SPA with 200. AGENTS.md says nothing about it, and `trigger` can be faked by a request header. Fix: production answers 404 for `/_fn/*`; AGENTS.md says HTTP functions are public webhooks and the UI calls only `/api/*`; the `FnRequest.trigger` docs say it is not an authenticity check.
+
+### Rulings on the review
+
+- **R5 (Important, not fixed here → plan 4):** the app session lifetime equals the login token's lifetime, because the `rcs_session` cookie *is* the broker token. Plan 4's broker must therefore either deliver the token by form POST, not URL, with a working-day lifetime (the SDK callback then accepts POST), or have the SDK mint its own longer session after verifying the token. In both cases it must add a `state` cookie against login CSRF, and the template must treat a 401 as "reload, which goes to login". The SDK change waits for that design. *Cost if wrong:* users are logged out of generated apps whenever the token expires, until plan 4 lands.
+- **Declined-to-judge rulings:**
+  - **Fission `request.path` and `X-Fission-Timer-Name`:** plan 3 must check both on a real Fission (is the route prefix stripped? is the header stripped from HTTP calls?). F8 documents that `trigger` is not an authenticity check.
+  - **Vite HMR WebSocket through the proxy:** the unit test covers proxying the upgrade; plan 3's end-to-end check covers real HMR.
+  - **Spec D4 `service.path` / function source path:** the POC uses fixed paths (`/` and `functions/<name>`). Adding optional `path` fields later is additive.
+  - **`/_rcs/data` is reachable through the app's public hostname:** the token is the only guard, so plan 3 must generate at least 32 random bytes per app and never reuse a token.
+  - **No body limit on the app's own routes:** app-level, logged-in users only. Accepted.
+  - **Workspace rebuild from git plus the Store:** plan 3.
+- **Review comments on my rulings:**
+  - **Task 9:** partitioned cookies mean "open the preview in a new tab" needs a new link, and browsers without partitioned-cookie support break the iframe preview. Plan 3/4 UI must request a fresh link for a new tab.
+  - **Task 8:** the reviewer is right that "a failed upload changes nothing" held only before the swap; F2 fixes it.
+
+### Deferred minors
+
+- A tree upload with `node_modules/` entries is refused in the image, because the pre-scan checks paths before the kept-path filter and `node_modules` is a symlink there.
+- `POST /:entity/_list` with body `null`, or `offset: 1e300`, answers 500 instead of 400.
+- Lost update in `SqliteProvider.update`: the read and the write are not one transaction, which matters only when two writers overlap during a rollout.
+- `/api/me` answers 500 when `auth.enabled: false`.
+- `WORKSPACE_TOKEN` is inherited by the dev server and by exec children.
+- An exec can hang past its timeout if a `setsid` grandchild holds the pipe (it resolves only on `close`).
+- Zombie reaping: the agent is PID 1 (consider `tini`).
+- Gzip bomb: the 100 MiB limit is on the compressed body (token holder only).
+- A file PUT onto a directory, or under a file, answers 500 instead of 400/409.
+- The agent's dependencies share `/opt/template/node_modules` with the app's `npm install`, which may prune them. Not reproduced: `install` cannot run in the monorepo template because `@rcs/sdk: "*"` is not on the registry.
+- `enum` on a non-string field type is accepted, but no value can then pass validation.
