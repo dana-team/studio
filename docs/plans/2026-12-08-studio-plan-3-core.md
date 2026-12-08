@@ -189,15 +189,15 @@
   - Middleware `NamespaceAccess()` for `/api/v1/clusters/:cluster/namespaces/:namespace/*`: the cluster must be in config (404), then `GetNamespace` as the caller, cached 30 s per (token hash, cluster, ns); capp-backend's 401/403/404 are passed through with its message.
   - Error body everywhere: `{"error": {"code": "...", "message": "..."}}`.
 
-- [ ] **Step 1: Write the failing tests** (fake capp-backend):
+- [x] **Step 1: Write the failing tests** (fake capp-backend):
   - `TestIdentity_NoToken401`, `TestIdentity_WhoAmI401Is401`, `TestIdentity_CachesByToken` (two requests, one whoami call), `TestIdentity_PassthroughIs503WithReason`.
   - `TestNamespaceAccess_ForbiddenPassesThrough` (Review Focus 1): capp-backend says 403 → studio says 403 and the handler never runs.
   - `TestNamespaceAccess_UnknownCluster404`.
   - `TestNamespaces_ListedAsCaller`.
-- [ ] **Step 2:** Run `go test ./internal/api/` → FAIL.
-- [ ] **Step 3:** Implement; `main.go` starts the server with graceful shutdown on SIGTERM (30 s).
-- [ ] **Step 4:** Run → PASS.
-- [ ] **Step 5:** Commit `feat(core): API server with capp-backend identity and namespace access`.
+- [x] **Step 2:** Run `go test ./internal/api/` → FAIL.
+- [x] **Step 3:** Implement; `main.go` starts the server with graceful shutdown on SIGTERM (30 s).
+- [x] **Step 4:** Run → PASS.
+- [x] **Step 5:** Commit `feat(core): API server with capp-backend identity and namespace access`.
 
 ---
 

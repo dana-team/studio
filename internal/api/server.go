@@ -1,0 +1,109 @@
+// Package api is studio's HTTP API (Gin). Every /api/v1 route needs a
+// capp-backend token; namespace routes also need capp-backend to let the
+// caller read the namespace.
+package api
+
+import (
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/dana-team/studio/internal/cappbackend"
+	"github.com/dana-team/studio/internal/config"
+	"github.com/dana-team/studio/internal/ports"
+)
+
+// Deps are the API's collaborators.
+type Deps struct {
+	Config  *config.Config
+	Backend *cappbackend.Client
+	Store   ports.Store
+	Log     *slog.Logger
+	Now     func() time.Time
+}
+
+type server struct {
+	d          Deps
+	identities *ttlCache[ports.Caller]
+	namespaces *ttlCache[struct{}]
+}
+
+func (s *server) now() time.Time { return s.d.Now() }
+
+const (
+	groupKey     = "studio.api"
+	namespaceKey = "studio.namespaceGroup"
+)
+
+// Server is the engine plus the route groups later route files attach to.
+type Server struct {
+	*gin.Engine
+	// API is /api/v1, behind identity.
+	API *gin.RouterGroup
+	// Namespace is /api/v1/clusters/:cluster/namespaces/:namespace, behind
+	// identity and namespace access.
+	Namespace *gin.RouterGroup
+}
+
+// NewServer builds the engine with the health, identity and discovery routes.
+func NewServer(d Deps) *Server {
+	if d.Now == nil {
+		d.Now = time.Now
+	}
+	if d.Log == nil {
+		d.Log = slog.Default()
+	}
+	s := &server{d: d, identities: newCache[ports.Caller](identityTTL), namespaces: newCache[struct{}](namespaceTTL)}
+	e := gin.New()
+	e.Use(gin.Recovery(), s.logErrors())
+	e.GET("/healthz", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
+	e.GET("/readyz", func(c *gin.Context) {
+		if d.Store != nil {
+			if err := d.Store.Ping(c.Request.Context()); err != nil {
+				c.String(http.StatusServiceUnavailable, "store: "+err.Error())
+				return
+			}
+		}
+		c.String(http.StatusOK, "ok")
+	})
+
+	v1 := e.Group("/api/v1", s.identity())
+	v1.GET("/me", func(c *gin.Context) {
+		caller := CallerFrom(c)
+		groups := caller.Groups
+		if groups == nil {
+			groups = []string{}
+		}
+		c.JSON(http.StatusOK, gin.H{"username": caller.Username, "groups": groups})
+	})
+	v1.GET("/clusters", func(c *gin.Context) {
+		names := make([]string, 0, len(d.Config.Clusters))
+		for _, cl := range d.Config.Clusters {
+			names = append(names, cl.Name)
+		}
+		c.JSON(http.StatusOK, gin.H{"items": names})
+	})
+	cluster := v1.Group("/clusters/:cluster", s.knownCluster())
+	cluster.GET("/namespaces", func(c *gin.Context) {
+		list, err := d.Backend.ListNamespaces(c.Request.Context(), CallerFrom(c), c.Param("cluster"))
+		if err != nil {
+			abortErr(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, list)
+	})
+	ns := cluster.Group("/namespaces/:namespace", s.namespaceAccess())
+
+	return &Server{Engine: e, API: v1, Namespace: ns}
+}
+
+func (s *server) logErrors() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		c.Next()
+		for _, err := range c.Errors {
+			s.d.Log.Error("request failed", "method", c.Request.Method, "path", c.FullPath(), "error", err.Err)
+		}
+	}
+}
