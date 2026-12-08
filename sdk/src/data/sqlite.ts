@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import type { Manifest } from "../manifest.js";
 import { DEFAULT_LIMIT, MAX_LIMIT, type DataProvider, type ListOptions, type Stored } from "./types.js";
 import { entitySpec, validateQuery, validateValue } from "./validate.js";
@@ -24,7 +24,10 @@ export class SqliteProvider implements DataProvider {
   private readonly db: DatabaseSync;
 
   constructor(path: string, private readonly manifest: Manifest) {
-    this.db = new DatabaseSync(path, { timeout: 10_000 });
+    // Loaded here, not imported at the top: function bundles contain this
+    // module but never use it, and must not need node:sqlite to start.
+    const { DatabaseSync: Database } = process.getBuiltinModule("node:sqlite");
+    this.db = new Database(path, { timeout: 10_000 });
     this.db.exec("PRAGMA journal_mode=DELETE");
     this.db.exec("BEGIN IMMEDIATE");
     try {

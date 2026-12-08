@@ -66,7 +66,7 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 **Two runtime constraints from the app side:**
 
 - **Node 24** is the runtime for generated apps and for the workspace (`node:24-alpine` by default). The SDK uses `node:sqlite`, which needs no native addon.
-- **The cfunc Node flavor must run Node ≥ 22.13.** Function bundles contain the SDK's data layer, which loads `node:sqlite` when the module loads. Before 22.13 that module needs a command-line flag and the function fails to start. Use a Node 24 based Fission environment image where you have one.
+- **The cfunc Node flavor must run Node ≥ 20.** Function bundles are built for Node 20 and reach the app's data over HTTP with the global `fetch`. They never load `node:sqlite`, which only the main Capp uses.
 
 ---
 
@@ -78,7 +78,7 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 |---|---|---|
 | `node:24-alpine` (or your hardened Node 24 base) | template `Dockerfile` (`BASE_IMAGE`), workspace image (`BASE_IMAGE`) | both Dockerfiles take it as `--build-arg BASE_IMAGE=…` |
 | the workspace image | workspace Capps | built by you (§4.2) |
-| Fission Node environment image (Fission v2 interface, Node ≥ 22.13) | the cfunc `node` flavor | capp-backend `resources.cfunc.flavors.node.image`; no build image is needed (§5.2) |
+| Fission Node environment image (Fission v2 interface, Node ≥ 20) | the cfunc `node` flavor | capp-backend `resources.cfunc.flavors.node.image`; no build image is needed (§5.2) |
 | Tekton, Shipwright, cert-manager release images | image-builder-operator | the `image:` fields of their release manifests for the versions in §2 |
 | image-builder-operator and its Helm chart | builds | `oci://ghcr.io/dana-team/helm-charts/image-builder-operator` |
 | buildah, as referenced by the `buildah-strategy-managed-push` ClusterBuildStrategy | builds | `kubectl get clusterbuildstrategy buildah-strategy-managed-push -o yaml` and look for `image:` |
@@ -222,7 +222,7 @@ config:
           limits: { cpu: "500m", memory: "256Mi" }
       flavors:
         node:
-          image: "node-env-24:<tag>"   # Fission v2 interface, Node >= 22.13; no buildImage needed
+          image: "node-env:<tag>"      # Fission v2 interface, Node >= 20; no buildImage needed
           runtimeEnv:
             - { name: NODE_EXTRA_CA_CERTS, value: /etc/cfunc/trusted-ca/ca-bundle.crt }   # only with trustedCA
       functions:
@@ -369,7 +369,7 @@ Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `
 | ImageBuild condition reason `BuildStrategyNotFound` | the policy names a ClusterBuildStrategy that is not installed | install Shipwright's `buildah-strategy-managed-push` (§5.3) |
 | ImageBuild condition reason `BuildRunFailed` | the app's Docker build failed (often: a package missing from the npm mirror) | read the BuildRun's pod logs; mirror the package (§3.2) |
 | function create or update refused with `the code in source.path … is N bytes as it is stored; the limit is 262144 bytes` | bundle over the 256 KiB cfunc literal limit | the app's `npm run build` already fails with `bundle is N bytes, over the 262144-byte cfunc limit`; remove large imports from the function |
-| function returns 500 at once, logs mention `node:sqlite` | the Node flavor's image runs Node < 22.13 | use a Node ≥ 22.13 (ideally 24) environment image (§2) |
+| function fails to load, with a syntax error or `fetch is not defined` | the Node flavor's image runs Node < 20 | use a Node ≥ 20 environment image (§2) |
 | function gets 401 from the data endpoint | `RCS_DATA_TOKEN` differs between the function and the main Capp | set the same token on both (studio does this) |
 | app logs `database is locked` | NFS locking unavailable, or two writers (main Capp scaled above 1) | NFSv4 or NFSv3 with `lockd`; keep the main Capp at one replica (§5.4) |
 | main Capp crash-loops with `RCS_DATA_TOKEN must be set` / `RCS_AUTH_MODE must be …` | runtime env missing | check the app's env against §8.1 |

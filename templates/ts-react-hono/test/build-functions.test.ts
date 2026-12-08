@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -57,6 +57,20 @@ export default defineFunction(async () => ({ body: await data.entity("Note").lis
 `);
     await buildFunctions(root);
     expect(statSync(join(root, "functions", "hello", "dist", "index.js")).size).toBeLessThan(64 * 1024);
+  });
+
+  // Functions use the http provider; loading node:sqlite at startup would make
+  // them need Node >= 22.13 on the Fission image for nothing.
+  it("does not load node:sqlite when a data function starts", async () => {
+    fixture(`
+import { defineFunction } from "@rcs/sdk/functions";
+import { data } from "@rcs/sdk/data";
+export default defineFunction(async () => ({ body: await data.entity("Note").list() }));
+`);
+    await buildFunctions(root);
+    const bundle = readFileSync(join(root, "functions", "hello", "dist", "index.js"), "utf8");
+    expect(bundle).not.toMatch(/require\(["']node:sqlite["']\)/);
+    expect(bundle).not.toMatch(/from\s*["']node:sqlite["']/);
   });
 
   it("fails when a bundle is over the limit", async () => {

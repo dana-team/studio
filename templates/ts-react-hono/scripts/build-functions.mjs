@@ -23,7 +23,7 @@ export async function buildFunctions(root = process.cwd()) {
       bundle: true,
       platform: "node",
       format: "cjs",
-      target: "node24",
+      target: "node20",
       minify: true,
       legalComments: "none",
       logLevel: "warning",
