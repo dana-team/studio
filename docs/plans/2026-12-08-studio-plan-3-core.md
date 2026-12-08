@@ -212,13 +212,13 @@
 - Register `git`/`gitlab` and `accessSync`/`namespace-gitlab`.
 - Author email: `<gitlab user id>-<username>@users.noreply.<gitlab host>` (GitLab's private commit email). Committer: `RCS Studio <studio@users.noreply.<host>>`.
 
-- [ ] **Step 1: Write the failing tests.**
+- [x] **Step 1: Write the failing tests.**
   - API (fake GitLab): `TestEnsureRepo_CreatesNestedGroupsAndProject` (creates `rcs-apps/c1/ns1` level by level with `parent_id`, then project `app`, `created == true`); `TestEnsureRepo_ExistingIsIdempotent` (`created == false`, no POST).
   - Repo (a real bare repo in a temp dir, created with go-git, used through a `file://` URL): `TestCommit_AuthorAndBase` (author = the user, committer = studio; `ErrBaseMoved` when `base` is stale); `TestReadTree_MissingBranch` → `ErrBranchNotFound`; `TestMerge_FastForward` (draft only ahead of main → main moves to draft's commit, no merge commit); `TestMerge_ThreeWayClean` (main changed `a.txt`, draft changed `b.txt` → merge commit with two parents, both changes present; a file deleted on one side and untouched on the other is deleted; a file changed identically on both sides is kept); `TestMerge_ConflictAllowed` (both sides changed `a.txt` differently → the committed `a.txt` is `<<<<<<< studio/draft\n<draft version>=======\n<main version>>>>>>>> main\n`, `Conflicts == ["a.txt"]`; changed on one side and deleted on the other is a conflict too, with the surviving version between the markers); `TestMerge_BinaryConflictTakesInto` (a file containing a NUL byte is never wrapped in markers: the `into` version is kept and it is listed in `Conflicts`); `TestMerge_ConflictNotAllowed` (`ErrMergeConflict`, nothing pushed — the target branch head is unchanged); `TestCreateBranch_FromMainAndIdempotent`.
   - Token safety: `TestRepoOps_TokenNeverInErrors`: a push rejected by the server with token `SECRET-123` → the returned error text does not contain it.
   - AccessSync (fake capp-backend + fake GitLab): `TestSync_KubernetesModeUsers` (namespace `users: [alice, bob]`, group has `alice, carol, studio-bot` with `keepMembers: [studio-bot]` → add bob Developer, remove carol, keep studio-bot); `TestSync_PolicyBindings` (editor → Developer 30, viewer → Reporter 20, group binding skipped with a warning when no prefix); `TestSync_UnknownGitLabUserSkipped`; `TestSync_MembershipUnavailableIsWarning` (`users` nil → no changes, a warning, no error).
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3: Implement.**
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3: Implement.**
   - Repo operations clone into memory (`memory.NewStorage()`, no worktree; the repos are small) with `http.BasicAuth{Username: "oauth2", Password: token}`, build trees and commits with go-git's object API, and push. Errors are wrapped with the token and its base64 form replaced by `***`.
   - `Merge(from, into)`: if `into`'s head is an ancestor of `from`'s (`Commit.IsAncestor`), fast-forward `into`. If `from` is already contained in `into`, do nothing. Otherwise do a three-way merge: base = `Commit.MergeBase` (the first one when there are several); for each path in base ∪ from ∪ into compare the blob hashes:
     - unchanged on one side → take the other side (including deletion);
@@ -226,8 +226,8 @@
     - different on both sides → conflict: text files get whole-file markers as in the test above; binary files (any NUL byte) keep `into`'s version.
   - Then write one merge commit with parents `[into, from]`. With conflicts and `allowConflicts == false` → `ErrMergeConflict`, nothing pushed.
   - go-git's own `Repository.Merge` supports only fast-forward (`ErrUnsupportedMergeStrategy` otherwise, v5.19.3), hence this function. Conflicts are per file, not per line: two edits to different lines of one file conflict where the git CLI would merge them. Conflicts go to the agent anyway (Task 12), so this is accepted for the POC; line-level merging can be added inside `merge.go` later.
-- [ ] **Step 4:** Run → PASS. Add GitLab to `docs/deployment.md` §8 (token scope `api` on the root group, `keepMembers`, `groupSharePrefix`) and note that the cfunc git base URL must cover `<gitlab>/<rootGroup>`.
-- [ ] **Step 5:** Commit `feat(core): GitLab repos via go-git, and namespace → GitLab access sync`.
+- [x] **Step 4:** Run → PASS. Add GitLab to `docs/deployment.md` §8 (token scope `api` on the root group, `keepMembers`, `groupSharePrefix`) and note that the cfunc git base URL must cover `<gitlab>/<rootGroup>`.
+- [x] **Step 5:** Commit `feat(core): GitLab repos via go-git, and namespace → GitLab access sync`.
 
 ---
 

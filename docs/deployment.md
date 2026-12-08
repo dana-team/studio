@@ -367,6 +367,39 @@ Studio's own state: the app index, sessions and their locks, chat rounds, the se
 - **Backup:** stop studio (scale to 0) and copy the file, or use `sqlite3 studio.db ".backup out.db"` while it runs.
 - Workspace tokens of active sessions are stored in it: protect the volume like a Secret.
 
+### 8.3 Git (`git`, driver `gitlab`) and access sync (`accessSync`, driver `namespace-gitlab`)
+
+Each app is one GitLab project, `<rootGroup>/<cluster>/<namespace>/<app>`, with branches `main` (what is deployed) and `studio/draft` (what sessions edit). Studio creates the groups and the project on first use, all private.
+
+| Option (`git.options`) | Default | Meaning |
+|---|---|---|
+| `url` | required | GitLab base URL, e.g. `https://gitlab.example.com` |
+| `rootGroup` | `rcs-apps` | top group; **create it by hand** before installing studio |
+| `keepMembers` | `[]` | usernames access sync never removes or changes (bots, admins) |
+| `groupSharePrefix` | `""` | maps a backend-policy group binding `<name>` to the GitLab group `<prefix>/<name>`; empty skips group bindings with a warning |
+
+**Token.** `STUDIO_GITLAB_TOKEN` (env, from a Secret): a group access token or a bot user's personal access token with scope `api`, role **Owner** on `rootGroup` (it creates subgroups and projects and manages members). Studio uses it for the REST API and for git over HTTPS (`oauth2:<token>`). It never appears in errors or logs.
+
+**Commits.** Each commit is authored as the signed-in user, with GitLab's private commit email `<user id>-<username>@users.noreply.<gitlab host>` (looked up by username; a username GitLab does not know gets `<username>@users.noreply.<host>`), and committed by `RCS Studio <studio@users.noreply.<host>>`. Usernames in capp-backend and GitLab must therefore match (both usually come from the same LDAP/AD).
+
+**Git without a git binary.** Studio uses go-git in memory: each operation fetches the repo, writes objects and pushes. At most 4 operations run at once (the rest wait), each bounded to 2 minutes. Repos are small; a repo that grows large (committed build output, media) makes every operation slower and uses that much memory.
+
+**Merging.** go-git v5 only fast-forwards, so studio merges itself, **per file**: a file changed on one side takes that side; changed differently on both sides is a conflict, committed (when the caller allows it) as the whole of both versions between `<<<<<<< <into>` / `=======` / `>>>>>>> <from>`; binary files (any NUL byte) keep the target branch's version. Two edits to different lines of one file conflict, where the git CLI would merge them. Conflicts are handed to the agent to resolve.
+
+**Access sync.** When an app is created (and on demand), studio reads the namespace from capp-backend *as the caller* and sets the direct members of `<rootGroup>/<cluster>/<namespace>`:
+
+| capp-backend reports | GitLab member |
+|---|---|
+| Kubernetes mode: `users` | Developer (30) |
+| backend-policy: `User` binding, role `editor` | Developer (30) |
+| backend-policy: `User` binding, role `viewer` | Reporter (20) |
+| backend-policy: `Group` binding | the GitLab group `<groupSharePrefix>/<name>` is invited at the same level; skipped with a warning when `groupSharePrefix` is empty |
+| no membership (`users` absent: invalid policy, or the caller cannot see it) | nothing changes; a warning |
+
+Other direct members are removed, except `keepMembers`. A user GitLab does not know is skipped and reported. Members inherited from `rootGroup` are not touched: keep that group's membership to the studio token and administrators.
+
+**cfunc functions.** capp-backend clones function code itself with its own token (`resources.cfunc.functions.git`). Its `git.baseURL` must cover `<gitlab url>/<rootGroup>`, and its token needs `read_repository` on `rootGroup`.
+
 ---
 
 ## 9. Verification after install
