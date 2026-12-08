@@ -145,13 +145,15 @@ docker build -f workspace/Dockerfile \
 docker push registry.internal/rcs-studio/workspace:<version>
 ```
 
-Verified with the default `BASE_IMAGE` and no `NPM_REGISTRY`, using Docker 29.9.3 (image size 410 MB). The push is not verified.
+Verified with the default `BASE_IMAGE` and no `NPM_REGISTRY`, using Docker 29.9.3 (image size 415 MB). The push is not verified.
 
 The image contains:
 
-- the workspace agent in `/opt/agent`;
+- the workspace agent in `/opt/agent`, with its own production dependencies (`tar`, `http-proxy-3`) in `/opt/agent/node_modules`;
 - the template's dependencies, pre-installed from the lockfile, in `/opt/template/node_modules`. A preview starts without network access.
 - an entrypoint that links `/workspace/app/node_modules` to `/opt/template/node_modules` and starts the agent.
+
+When the agent adds a dependency, studio runs `install` (`npm install --prefer-offline`) in the app. npm then replaces the link with the app's own `node_modules` and downloads what is not in the image, so **workspace pods need egress to the npm mirror** (the app's `.npmrc` names it, §8.4). The agent's own dependencies are not affected (verified: `install` in a packed template, then `/opt/agent/node_modules/tar` and `http-proxy-3` still present and the agent still answering).
 
 It runs as user `node` and listens on `PORT` (8080).
 
@@ -456,6 +458,27 @@ Any endpoint that speaks the OpenAI `POST <baseURL>/chat/completions` API **with
 - **Retries:** 429, 5xx and connection failures are retried 3 times (after 1 s, 2 s, 4 s), but only before any of the answer has arrived. A stream that breaks off midway is not retried; the round fails and the user's edits so far are kept (they can send the message again).
 - Studio reaches the endpoint from its own pod: allow egress to it, and add its CA to the image's trust store if it uses a private CA.
 - Model quality matters more than size limits: the agent needs a coding model that follows tool schemas reliably.
+
+### 8.6 Preview workspaces (`preview`, driver `workspace-capp`)
+
+Each app being edited gets one workspace: a Capp `studio-ws-<app>` from the workspace image (§4.2), in the app's namespace, created **as the user** through capp-backend. Studio creates it when a session starts and deletes it when the session ends or expires.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `image` | required | the workspace image, e.g. `registry.example.com/rcs-studio/workspace:<version>` |
+| `size` | `medium` | a capp-backend Capp size (`cappSizes` in capp-backend's config) |
+| `readyTimeout` | `3m` | how long studio waits for a new workspace to answer |
+
+What studio creates, per app:
+
+- Secret `studio-ws-<app>` (Opaque) with `WORKSPACE_TOKEN` (studio's bearer token for `/_ws/*`) and `RCS_DATA_TOKEN`, each 32 random bytes. Created once, read back afterwards; the Capp reads both through `secretKeyRef`, never as plain values.
+- Capp `studio-ws-<app>`: the image, `containerPort: 8080`, `minReplicas = maxReplicas = 1` (it holds the session's files in memory and on its disk, so it must neither scale to zero nor run twice), `size`, route `clusters[].workspaceHostname` with TLS, and env `RCS_APP_ID`, `RCS_AUTH_MODE=preview`, `RCS_PREVIEW_USER`/`RCS_PREVIEW_GROUPS` (the user who started it). An existing workspace Capp is never changed; delete it to pick up a new image or size.
+
+**DNS and TLS:** `clusters[].workspaceHostname` (it must contain `{app}` and `{namespace}`, e.g. `studio-ws-{app}-{namespace}.apps.cluster-a.example.com`) must resolve to the cluster's ingress and be covered by a certificate the Capp operator can issue (wildcard DNS and cert-manager, as for any Capp with `tlsEnabled`). The user's browser loads the preview from it inside studio's page, and **studio's own pod calls `https://<workspaceHostname>/_ws/*`**, so studio needs egress to the ingress and must trust its CA.
+
+**Quota:** every active session holds one `size` pod (plus Knative's queue-proxy) in the app's namespace until the session ends. A quota error from capp-backend is shown to the user unchanged.
+
+**Readiness:** studio polls `GET /_ws/files` every 2 s; after `readyTimeout` it reports the Capp's `Ready` condition message (e.g. an image pull error).
 
 ---
 

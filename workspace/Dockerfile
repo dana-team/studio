@@ -19,19 +19,24 @@ COPY sdk sdk
 COPY workspace workspace
 RUN npm run build -w sdk && npm run build -w workspace
 # A standalone node_modules for the template: the lockfile-pinned tree, with
-# the workspace links replaced by the built SDK.
-RUN mkdir -p /opt/template /opt/agent \
+# the workspace links replaced by the built SDK. The agent gets its own copy
+# of only its production dependencies, because studio runs "npm install" in
+# the app, which may change the template's tree.
+RUN mkdir -p /opt/template /opt/agent/node_modules \
  && cp -a node_modules /opt/template/node_modules \
  && rm -rf /opt/template/node_modules/@rcs /opt/template/node_modules/@rcs-template \
  && mkdir -p /opt/template/node_modules/@rcs/sdk \
  && cp -a sdk/package.json sdk/dist /opt/template/node_modules/@rcs/sdk/ \
- && cp -a workspace/package.json workspace/dist /opt/agent/
+ && cp -a workspace/package.json workspace/dist /opt/agent/ \
+ && npm ls --omit=dev --all --parseable -w workspace \
+    | grep '/node_modules/' | grep -v '/node_modules/@rcs/' \
+    | while read -r dir; do rel="${dir#/src/}"; mkdir -p "/opt/agent/$(dirname "$rel")"; cp -a "$dir" "/opt/agent/$rel"; done \
+ && test -f /opt/agent/node_modules/tar/package.json && test -f /opt/agent/node_modules/http-proxy-3/package.json
 
 FROM ${BASE_IMAGE}
 COPY --from=build --chown=node:node /opt/template /opt/template
 COPY --from=build /opt/agent /opt/agent
-RUN ln -s /opt/template/node_modules /opt/agent/node_modules \
- && mkdir -p /workspace/app && chown -R node:node /workspace
+RUN mkdir -p /workspace/app && chown -R node:node /workspace
 COPY --chmod=0755 workspace/entrypoint.sh /usr/local/bin/workspace-entrypoint
 ENV PORT=8080 PROJECT_DIR=/workspace/app
 WORKDIR /workspace/app

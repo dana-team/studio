@@ -1,6 +1,12 @@
 package ports
 
-import "context"
+import (
+	"context"
+	"errors"
+)
+
+// ErrWorkspaceNotReady: the workspace did not answer in time.
+var ErrWorkspaceNotReady = errors.New("workspace not ready")
 
 // WorkspaceSpec is what a preview workspace is created for.
 type WorkspaceSpec struct {

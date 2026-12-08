@@ -74,6 +74,18 @@ type Config struct {
 	Env func(string) string `yaml:"-"`
 }
 
+// AppHost is an app's hostname on this cluster.
+func (c Cluster) AppHost(app, namespace string) string { return render(c.AppHostname, app, namespace) }
+
+// WorkspaceHost is an app's preview workspace hostname on this cluster.
+func (c Cluster) WorkspaceHost(app, namespace string) string {
+	return render(c.WorkspaceHostname, app, namespace)
+}
+
+func render(tmpl, app, namespace string) string {
+	return strings.NewReplacer("{app}", app, "{namespace}", namespace).Replace(tmpl)
+}
+
 // Cluster returns the configured cluster with this name.
 func (c *Config) Cluster(name string) (Cluster, bool) {
 	for _, cl := range c.Clusters {

@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks.
+**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–10 are complete and pushed (last: `feat(core): workspace Capp preview provider and agent client`). Resume at Task 11 (agent loop and tools).** The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
 
 **Goal:** Build the `studio` service: a Go API that lets a logged-in capp-backend user create an app in one of their namespaces, edit it by chat with a coding model against a live preview workspace, commit every round to git, and publish it as a Capp (plus cfunc functions) built by an ImageBuild.
 
@@ -310,11 +310,11 @@
   - Agent client: plan 2's `/_ws/*` API. `PutTree` sends a gzip tar of the `FileTree` (regular files only, mode 0644, sorted paths). `PreviewLink` returns `https://<host>` + the agent's path. `Logs` reads the SSE stream. Every request has the bearer token and a 30 s timeout, except `Exec` (6 min) and `Logs` (none).
 - Quota or admission errors from capp-backend come back unchanged (status and message), so the UI can show them.
 
-- [ ] **Step 1: Write the failing tests:** `TestEnsure_CreatesSecretThenCapp` (the recorded Capp request has the env above, min = max = 1, TLS hostname; the token is not in plain `value`); `TestEnsure_ReusesExisting` (no POSTs, the token is read back); `TestEnsure_QuotaErrorPassesThrough`; `TestEnsure_TimesOutNotReady`; agent client against a fake agent: `TestPutTree_ValidGzipTar`, `TestExec_ReturnsResult`, `TestPreviewLink_Absolute`, `TestLogs_Lines`.
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement. Rebuild the workspace image and check in a container that `POST /_ws/exec {"command":"install"}` in a packed template keeps `/opt/agent/node_modules/tar` and `http-proxy-3`.
-- [ ] **Step 4:** Run → PASS. Add the workspace settings to `docs/deployment.md` §8 (image, size, `workspaceHostname` DNS and TLS, quota per active session).
-- [ ] **Step 5:** Commit `feat(core): workspace Capp preview provider and agent client`.
+- [x] **Step 1: Write the failing tests:** `TestEnsure_CreatesSecretThenCapp` (the recorded Capp request has the env above, min = max = 1, TLS hostname; the token is not in plain `value`); `TestEnsure_ReusesExisting` (no POSTs, the token is read back); `TestEnsure_QuotaErrorPassesThrough`; `TestEnsure_TimesOutNotReady`; agent client against a fake agent: `TestPutTree_ValidGzipTar`, `TestExec_ReturnsResult`, `TestPreviewLink_Absolute`, `TestLogs_Lines`.
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement. Rebuild the workspace image and check in a container that `POST /_ws/exec {"command":"install"}` in a packed template keeps `/opt/agent/node_modules/tar` and `http-proxy-3`.
+- [x] **Step 4:** Run → PASS. Add the workspace settings to `docs/deployment.md` §8 (image, size, `workspaceHostname` DNS and TLS, quota per active session).
+- [x] **Step 5:** Commit `feat(core): workspace Capp preview provider and agent client`.
 
 ---
 

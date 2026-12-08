@@ -85,3 +85,10 @@ func TestLoad_EnvIsKept(t *testing.T) {
 		t.Fatalf("env: %q", c.Env("X"))
 	}
 }
+
+func TestCluster_Hosts(t *testing.T) {
+	c := Cluster{AppHostname: "{app}.{namespace}.apps.example.com", WorkspaceHostname: "ws-{app}-{namespace}.apps.example.com"}
+	if c.AppHost("todo", "team-a") != "todo.team-a.apps.example.com" || c.WorkspaceHost("todo", "team-a") != "ws-todo-team-a.apps.example.com" {
+		t.Fatalf("%q %q", c.AppHost("todo", "team-a"), c.WorkspaceHost("todo", "team-a"))
+	}
+}
