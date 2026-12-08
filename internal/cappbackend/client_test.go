@@ -114,7 +114,10 @@ func TestClient_EveryRoute(t *testing.T) {
 	calls := []call{
 		{func(c *Client) error { _, err := c.ListNamespaces(ctx, alice, "c1"); return err }, "GET", "/api/v1/clusters/c1/namespaces"},
 		{func(c *Client) error { _, err := c.GetNamespace(ctx, alice, "c1", "ns1"); return err }, "GET", ns},
-		{func(c *Client) error { _, err := c.UpdateCapp(ctx, alice, "c1", "ns1", "x", capps.CappRequest{}); return err }, "PUT", ns + "/capps/x"},
+		{func(c *Client) error {
+			_, err := c.UpdateCapp(ctx, alice, "c1", "ns1", "x", capps.CappRequest{})
+			return err
+		}, "PUT", ns + "/capps/x"},
 		{func(c *Client) error { return c.DeleteCapp(ctx, alice, "c1", "ns1", "x") }, "DELETE", ns + "/capps/x"},
 		{func(c *Client) error { _, err := c.SecretNames(ctx, alice, "c1", "ns1"); return err }, "GET", ns + "/secrets/names"},
 		{func(c *Client) error { _, err := c.GetSecret(ctx, alice, "c1", "ns1", "s"); return err }, "GET", ns + "/secrets/s"},
