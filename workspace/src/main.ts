@@ -11,6 +11,8 @@ const agent = createAgent({
     install: ["npm", "install", "--prefer-offline"],
   },
   devCommand: ["npm", "run", "dev"],
+  // Set PREVIEW_COOKIE_SECURE=false only when the workspace is served over plain HTTP.
+  preview: { secureCookie: process.env.PREVIEW_COOKIE_SECURE !== "false" },
 });
 
 const port = Number(process.env.PORT ?? 8080);

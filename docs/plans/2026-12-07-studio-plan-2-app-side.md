@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Tasks 1–8 done (last commit: `feat(workspace): agent API for tree, files, exec and logs`). **Resume at Task 9 (preview login and proxy).** Remaining after it: Task 10 (workspace image, plus `docker build` of the template Dockerfile, which needs a generated `package-lock.json`; see Rulings), Task 11 (deployment guide), then the final review of the whole plan. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first).
+**Status:** Tasks 1–9 done (last commit: `feat(workspace): cookie-guarded preview proxy`). **Resume at Task 10 (workspace image).** It also covers a `docker build` of the template's Dockerfile, which needs a generated `package-lock.json` (see Rulings). Then Task 11 (deployment guide) and the final review of the whole plan. Run everything with root `npm test` / `npm run typecheck` (both build the SDK first).
 
 **Goal:** Build everything that runs *inside* a generated app or its preview:
 - the `@rcs/sdk` package (manifest, data, auth, functions);
@@ -335,7 +335,7 @@
 
 ---
 
-### Task 9: Workspace preview login and proxy
+### Task 9: Workspace preview login and proxy ✅
 
 **Files:**
 - Create: `workspace/src/preview.ts`; modify `workspace/src/api.ts`
@@ -348,16 +348,16 @@
   - Every other non-`/_ws` request, including WebSocket upgrades: with a valid `rcs_preview` cookie it is proxied to `http://127.0.0.1:5173` (http-proxy-3, `ws: true`). Without one → 401 with a short HTML page saying "Open this preview from Studio".
   - `/_ws/*` is never proxied.
 
-- [ ] **Step 1: Write the failing tests** with a stub upstream on a random port, passed in as an option for tests:
+- [x] **Step 1: Write the failing tests** with a stub upstream on a random port, passed in as an option for tests:
   - `link → login sets cookie → proxied GET reaches upstream`.
   - `code is single-use`.
   - `expired code (clock injected) → 403`.
   - `no cookie → 401`.
   - `websocket upgrade proxied with cookie, refused without`.
-- [ ] **Step 2:** Run `npm test -w workspace`. Expected: FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run `npm test -w workspace`. Expected: PASS.
-- [ ] **Step 5:** Commit: `feat(workspace): cookie-guarded preview proxy`.
+- [x] **Step 2:** Run `npm test -w workspace`. Expected: FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run `npm test -w workspace`. Expected: PASS.
+- [x] **Step 5:** Commit: `feat(workspace): cookie-guarded preview proxy`.
 
 ---
 
@@ -451,3 +451,5 @@ User requirement (2026-12-07): an in-depth deployment guide covering every depen
 - **Task 8:** a tree upload extracts into a staging directory inside `projectDir` and swaps in only after extraction succeeds, so a failed upload changes nothing. Entries under `node_modules/` are ignored; an empty archive is refused (400). Body limits: tree 100 MiB, file 10 MiB, exec JSON 64 KiB (413 above them).
 - **Task 8:** `resolveInside` also refuses paths whose nearest existing ancestor resolves, through a symlink (e.g. in `node_modules`), outside `projectDir`. Test: `refuses a file path that leaves the project through an existing symlink`, checked to fail with the check removed.
 - **Task 8:** the dev process and exec commands run in their own process group, so stop, restart and timeout kill the whole tree that `npm run dev` starts. The dev process is not restarted automatically when it crashes: the exit appears in the logs and studio calls `/_ws/restart`. *Cost if wrong:* a crashed preview stays down until the next restart or upload.
+- **Task 9:** the `rcs_preview` cookie is `SameSite=None; Secure; Partitioned` by default, so it works when Studio shows the preview in an iframe, even if Studio and the workspace are on different sites. `PREVIEW_COOKIE_SECURE=false` switches it to `SameSite=Lax` for plain-HTTP setups. *Cost if wrong:* SameSite=None lets other sites send requests carrying the cookie to the preview. That reaches only the throwaway preview app and its throwaway data.
+- **Task 9:** codes and sessions live in memory, so a restarted workspace pod needs a new link from Studio. Expired codes and sessions are pruned on each link and login. A failed upstream (Vite still starting) answers 502 with "The preview is starting". Upgrades on `/_ws` are destroyed, never proxied. `createAgent` also returns `preview` (additive).

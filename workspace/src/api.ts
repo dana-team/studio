@@ -7,6 +7,7 @@ import { dirname } from "node:path";
 import { runCommand } from "./exec.js";
 import { InvalidInputError, listFiles, replaceTree, resolveInside } from "./files.js";
 import { DevProcess } from "./logs.js";
+import { LOGIN_PATH, Preview, type PreviewOptions } from "./preview.js";
 
 export interface AgentOptions {
   projectDir: string;
@@ -15,11 +16,13 @@ export interface AgentOptions {
   /** The commands POST /_ws/exec may run, by name. */
   commands: Record<string, string[]>;
   devCommand: string[];
+  preview?: PreviewOptions;
 }
 
 export interface Agent {
   server: Server;
   dev: DevProcess;
+  preview: Preview;
   close(): Promise<void>;
 }
 
@@ -55,12 +58,17 @@ function authorized(req: IncomingMessage, token: string): boolean {
   return given.length === want.length && timingSafeEqual(given, want);
 }
 
+function isAgentPath(path: string): boolean {
+  return path === "/_ws" || path.startsWith("/_ws/");
+}
+
 export function createAgent(opts: AgentOptions): Agent {
   if (!opts.token) throw new Error("workspace agent: WORKSPACE_TOKEN must be set");
   mkdirSync(opts.projectDir, { recursive: true });
   const root = realpathSync(opts.projectDir);
   const dev = new DevProcess(opts.devCommand, root);
   dev.start();
+  const preview = new Preview(opts.preview);
 
   async function files(req: IncomingMessage, res: ServerResponse, rel: string): Promise<void> {
     const abs = resolveInside(root, decodeURIComponent(rel));
@@ -96,7 +104,9 @@ export function createAgent(opts: AgentOptions): Agent {
 
   async function route(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? "/", "http://workspace").pathname;
-    if (!path.startsWith("/_ws/")) return send(res, 404, { error: "not found" });
+    if (path === LOGIN_PATH) return preview.login(req, res);
+    // Everything outside /_ws belongs to the app; /_ws is never proxied.
+    if (!isAgentPath(path)) return preview.web(req, res);
     if (!authorized(req, opts.token)) return send(res, 401, { error: "unauthorized" });
 
     if (path.startsWith("/_ws/files/")) return files(req, res, path.slice("/_ws/files/".length));
@@ -121,6 +131,8 @@ export function createAgent(opts: AgentOptions): Agent {
       }
       case "GET /_ws/logs":
         return logs(req, res);
+      case "POST /_ws/preview-link":
+        return send(res, 200, preview.createLink());
       case "POST /_ws/restart":
         await dev.restart();
         return send(res, 204);
@@ -140,10 +152,18 @@ export function createAgent(opts: AgentOptions): Agent {
     });
   });
 
+  server.on("upgrade", (req, socket, head) => {
+    const path = new URL(req.url ?? "/", "http://workspace").pathname;
+    if (isAgentPath(path)) return socket.destroy();
+    preview.upgrade(req, socket, head);
+  });
+
   return {
     server,
     dev,
+    preview,
     async close() {
+      preview.close();
       await dev.stop();
       server.closeAllConnections();
       await new Promise<void>((r) => server.close(() => r()));
