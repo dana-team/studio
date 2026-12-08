@@ -14,7 +14,7 @@
 - Every adapter is its own package under `internal/adapters/<port>/<name>`. It registers a factory by name in `init()`; `config` selects it by `driver`. `cmd/studio/adapters.go` blank-imports the adapters. Adding a provider means adding a package and one import line, and changes no core code (spec D3).
 - All interactive cluster work goes through capp-backend **with the caller's own token** (spec D2). Plan 3 holds no Kubernetes service credential.
 
-**Tech Stack:** Go 1.27, Gin v1.12, `modernc.org/sqlite` (pure Go, no cgo), `github.com/santhosh-tekuri/jsonschema/v6`, `gopkg.in/yaml.v3`, `github.com/dana-team/capp-backend/pkg/api/...` (DTOs only), the `git` CLI, `net/http` + `httptest` for every HTTP adapter and its tests.
+**Tech Stack:** Go 1.27, Gin v1.12, `modernc.org/sqlite` (pure Go, no cgo), `github.com/santhosh-tekuri/jsonschema/v6`, `gopkg.in/yaml.v3`, `github.com/dana-team/capp-backend/pkg/api/...` (DTOs only), `github.com/go-git/go-git/v5` (v5.19.3, as capp-backend), `net/http` + `httptest` for every HTTP adapter and its tests.
 
 **Spec:** `docs/specs/2026-12-07-rcs-studio-design.md` (D1–D7, D9, D10, D12; the env side of D11). Plan 1 (`…-plan-1-capp-backend.md`) defines the whoami and ImageBuild APIs; plan 2 (`…-plan-2-app-side.md`) defines the SDK, the template, the workspace agent API and the environment contract. Plan 4 builds the web UI, the login broker endpoints and the background functions (D14).
 
@@ -204,7 +204,7 @@
 ### Task 6: GitLab GitProvider and AccessSync
 
 **Files:**
-- Create: `internal/adapters/git/gitlab/api.go` (REST), `…/repo.go` (git CLI), `…/gitlab.go` (factory), `internal/adapters/accesssync/namespacegitlab/sync.go`
+- Create: `internal/adapters/git/gitlab/api.go` (REST), `…/repo.go` (go-git), `…/merge.go` (three-way merge on go-git objects), `…/gitlab.go` (factory), `internal/adapters/accesssync/namespacegitlab/sync.go`
 - Test: `internal/adapters/git/gitlab/api_test.go`, `…/repo_test.go`, `internal/adapters/accesssync/namespacegitlab/sync_test.go`
 
 **Interfaces:**
@@ -214,13 +214,20 @@
 
 - [ ] **Step 1: Write the failing tests.**
   - API (fake GitLab): `TestEnsureRepo_CreatesNestedGroupsAndProject` (creates `rcs-apps/c1/ns1` level by level with `parent_id`, then project `app`, `created == true`); `TestEnsureRepo_ExistingIsIdempotent` (`created == false`, no POST).
-  - Repo (a real bare repo in a temp dir served over `file://`, the git CLI on PATH): `TestCommit_AuthorAndBase` (author = the user, committer = studio; `ErrBaseMoved` when `base` is stale); `TestReadTree_MissingBranch` → `ErrBranchNotFound`; `TestMerge_CleanFastForwardAndThreeWay`; `TestMerge_ConflictAllowed` (commits the conflict markers, returns `Conflicts == ["a.txt"]`); `TestMerge_ConflictNotAllowed` (`ErrMergeConflict`, nothing pushed — the target branch head is unchanged); `TestCreateBranch_FromMainAndIdempotent`.
-  - Token safety: `TestRepoOps_TokenNeverInArgsOrErrors`: run a failing push with token `SECRET-123`; the returned error text and the recorded argv (wrap exec in a test hook) do not contain it.
+  - Repo (a real bare repo in a temp dir, created with go-git, used through a `file://` URL): `TestCommit_AuthorAndBase` (author = the user, committer = studio; `ErrBaseMoved` when `base` is stale); `TestReadTree_MissingBranch` → `ErrBranchNotFound`; `TestMerge_FastForward` (draft only ahead of main → main moves to draft's commit, no merge commit); `TestMerge_ThreeWayClean` (main changed `a.txt`, draft changed `b.txt` → merge commit with two parents, both changes present; a file deleted on one side and untouched on the other is deleted; a file changed identically on both sides is kept); `TestMerge_ConflictAllowed` (both sides changed `a.txt` differently → the committed `a.txt` is `<<<<<<< studio/draft\n<draft version>=======\n<main version>>>>>>>> main\n`, `Conflicts == ["a.txt"]`; changed on one side and deleted on the other is a conflict too, with the surviving version between the markers); `TestMerge_BinaryConflictTakesInto` (a file containing a NUL byte is never wrapped in markers: the `into` version is kept and it is listed in `Conflicts`); `TestMerge_ConflictNotAllowed` (`ErrMergeConflict`, nothing pushed — the target branch head is unchanged); `TestCreateBranch_FromMainAndIdempotent`.
+  - Token safety: `TestRepoOps_TokenNeverInErrors`: a push rejected by the server with token `SECRET-123` → the returned error text does not contain it.
   - AccessSync (fake capp-backend + fake GitLab): `TestSync_KubernetesModeUsers` (namespace `users: [alice, bob]`, group has `alice, carol, studio-bot` with `keepMembers: [studio-bot]` → add bob Developer, remove carol, keep studio-bot); `TestSync_PolicyBindings` (editor → Developer 30, viewer → Reporter 20, group binding skipped with a warning when no prefix); `TestSync_UnknownGitLabUserSkipped`; `TestSync_MembershipUnavailableIsWarning` (`users` nil → no changes, a warning, no error).
 - [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3: Implement.** Repo operations run the `git` CLI in a fresh temp dir per call (removed afterwards). The token reaches git only through the environment: `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.extraHeader`, `GIT_CONFIG_VALUE_0=Authorization: Basic base64(oauth2:<token>)`, plus `GIT_TERMINAL_PROMPT=0`. Errors include git's stderr after replacing the token and its base64 form with `***`. `Merge` = clone, checkout `into`, `git merge --no-ff -m <msg> origin/<from>`; on conflict with `allowConflicts`, `git add -A && git commit` keeps the markers. Ruling: this deviates from spec D3's "go-git", because go-git v5 has no three-way merge.
-- [ ] **Step 4:** Run → PASS. Add GitLab to `docs/deployment.md` §8 (token scope `api` on the root group, `keepMembers`, `groupSharePrefix`, the `git` binary in the image) and note that the cfunc git base URL must cover `<gitlab>/<rootGroup>`.
-- [ ] **Step 5:** Commit `feat(core): GitLab repos via the git CLI, and namespace → GitLab access sync`.
+- [ ] **Step 3: Implement.**
+  - Repo operations clone into memory (`memory.NewStorage()`, no worktree; the repos are small) with `http.BasicAuth{Username: "oauth2", Password: token}`, build trees and commits with go-git's object API, and push. Errors are wrapped with the token and its base64 form replaced by `***`.
+  - `Merge(from, into)`: if `into`'s head is an ancestor of `from`'s (`Commit.IsAncestor`), fast-forward `into`. If `from` is already contained in `into`, do nothing. Otherwise do a three-way merge: base = `Commit.MergeBase` (the first one when there are several); for each path in base ∪ from ∪ into compare the blob hashes:
+    - unchanged on one side → take the other side (including deletion);
+    - the same on both sides → keep;
+    - different on both sides → conflict: text files get whole-file markers as in the test above; binary files (any NUL byte) keep `into`'s version.
+  - Then write one merge commit with parents `[into, from]`. With conflicts and `allowConflicts == false` → `ErrMergeConflict`, nothing pushed.
+  - go-git's own `Repository.Merge` supports only fast-forward (`ErrUnsupportedMergeStrategy` otherwise, v5.19.3), hence this function. Conflicts are per file, not per line: two edits to different lines of one file conflict where the git CLI would merge them. Conflicts go to the agent anyway (Task 12), so this is accepted for the POC; line-level merging can be added inside `merge.go` later.
+- [ ] **Step 4:** Run → PASS. Add GitLab to `docs/deployment.md` §8 (token scope `api` on the root group, `keepMembers`, `groupSharePrefix`) and note that the cfunc git base URL must cover `<gitlab>/<rootGroup>`.
+- [ ] **Step 5:** Commit `feat(core): GitLab repos via go-git, and namespace → GitLab access sync`.
 
 ---
 
@@ -434,7 +441,7 @@ Fission functions get no environment variables of their own (cfunc's `FunctionRe
 ### Task 15: Studio image, Helm chart, deployment guide and end-to-end checks
 
 **Files:**
-- Create: `Dockerfile` (repo root; stages: `golang` build with `CGO_ENABLED=0`; `node` stage running `scripts/pack-template.mjs` with build args `SDK_VERSION` and `NPM_REGISTRY`; final stage `FROM ${RUNTIME_IMAGE}` (default `alpine:3.22`) with `git` and `ca-certificates`, user 65532, the binary at `/usr/local/bin/studio`, the packed template at `/opt/studio/templates/ts-react-hono`), `deploy/helm/studio/` (`Chart.yaml`, `values.yaml`, templates: ConfigMap from `.Values.config`, Deployment or Capp per `deployAs` (`Deployment` default), Service, PVC (`persistence.enabled`, RWO; Capp mode uses an NFS volume and `journalMode: delete`), env from `existingSecret` keys `STUDIO_MODEL_API_KEY`, `STUDIO_GITLAB_TOKEN`, `STUDIO_REGISTRY_PASSWORD`, `STUDIO_GIT_CLONE_TOKEN`; `replicas` fixed at 1 with a comment citing spec D12).
+- Create: `Dockerfile` (repo root; stages: `golang` build with `CGO_ENABLED=0`; `node` stage running `scripts/pack-template.mjs` with build args `SDK_VERSION` and `NPM_REGISTRY`; final stage `FROM ${RUNTIME_IMAGE}` (default `gcr.io/distroless/static:nonroot`; studio needs no binaries besides itself), user 65532, the binary at `/usr/local/bin/studio`, the packed template at `/opt/studio/templates/ts-react-hono`), `deploy/helm/studio/` (`Chart.yaml`, `values.yaml`, templates: ConfigMap from `.Values.config`, Deployment or Capp per `deployAs` (`Deployment` default), Service, PVC (`persistence.enabled`, RWO; Capp mode uses an NFS volume and `journalMode: delete`), env from `existingSecret` keys `STUDIO_MODEL_API_KEY`, `STUDIO_GITLAB_TOKEN`, `STUDIO_REGISTRY_PASSWORD`, `STUDIO_GIT_CLONE_TOKEN`; `replicas` fixed at 1 with a comment citing spec D12).
 - Modify: `.dockerignore`, `docs/deployment.md` (§1 table: studio API now exists; §3 images and Go module mirroring; §4 "Studio image"; §8 complete with an annotated `values.yaml`; §9 end-to-end checks; §10 new troubleshooting rows), `README.md`.
 - Test: `helm lint` and `helm template` output checks; a local end-to-end smoke run.
 
@@ -448,7 +455,7 @@ Fission functions get no environment variables of their own (cfunc's `FunctionRe
 
 ## Rulings made while planning
 
-- **git CLI instead of go-git** (Task 6): go-git v5 cannot do a three-way merge, which session start and publish need. The `git` binary goes into the studio image. *Cost if wrong:* one more binary to mirror; none functionally.
+- **go-git with studio's own three-way merge** (Task 6): go-git v5.19.3's `Repository.Merge` does fast-forward only. Studio fast-forwards when it can and otherwise merges per file on go-git's `MergeBase` and tree objects. *Cost if wrong:* edits to different lines of the same file count as a conflict and go to the agent to resolve; line-level merging can be added in one file later.
 - **The template is packed once per studio image** (Task 7): `@rcs/sdk` is pinned and `package-lock.json` generated against the mirror at image build time, so studio needs no npm at runtime and every new app gets the same lockfile. *Cost if wrong:* an SDK upgrade needs a new studio image; that is also the version rule plan 2 wrote.
 - **Build-time mirrors are baked into each app's Dockerfile** (`ARG` defaults) and `.npmrc` at repo creation (Task 7), because the ImageBuild API has no build-args field. They are visible in git and an engineer can change them. *Cost if wrong:* a mirror move needs a one-line edit per app.
 - **Functions read their settings from the mounted runtime Secret** (Task 13): cfunc functions have no env. The SDK convention is `/secrets/*/studio-rt-<app>/`. *Cost if wrong:* if Fission's mount path differs on the target version, functions fail to reach data; `RCS_SECRETS_ROOT` overrides the root.
