@@ -127,6 +127,7 @@ func (c *Config) defaults() {
 	}
 	set(&c.Listen, ":8080")
 	set(&c.Registry.Project, "rcs-apps")
+	set(&c.NFS.Capacity, "1Gi")
 	set(&c.Cfunc.Pool, "studio-node")
 	set(&c.Cfunc.Flavor, "node")
 	if c.CappBackend.Timeout == 0 {

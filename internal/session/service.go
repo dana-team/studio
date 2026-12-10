@@ -60,8 +60,13 @@ type Deps struct {
 	Template ports.Template
 	Preview  ports.PreviewProvider
 	Model    ports.ModelProvider
-	Log      *slog.Logger
-	Now      func() time.Time
+	// Publishing.
+	Builder     ports.Builder
+	Runtime     ports.Runtime
+	Credentials ports.CredentialProvider
+	Prereqs     Prereqs
+	Log         *slog.Logger
+	Now         func() time.Time
 }
 
 // Service implements apps and sessions.

@@ -2,9 +2,14 @@ package ports
 
 import (
 	"context"
+	"errors"
 
 	"github.com/dana-team/studio/internal/manifest"
 )
+
+// ErrInvalidApp: the app's manifest cannot be deployed as it is; the
+// message says what to change.
+var ErrInvalidApp = errors.New("the app cannot be published")
 
 // Build phases.
 const (
@@ -24,11 +29,15 @@ type BuildSpec struct {
 	PushSecret  string
 }
 
-// BuildStatus is a build's phase and its latest image.
+// BuildStatus is a build's phase and its latest image. Revision is the
+// revision the spec names; Observed reports that the operator has seen the
+// current spec, so Phase is about that revision and not an earlier one.
 type BuildStatus struct {
 	Phase       string
 	Message     string
 	LatestImage string
+	Revision    string
+	Observed    bool
 }
 
 // Builder builds app images (spec D9).

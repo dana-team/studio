@@ -22,6 +22,9 @@ type Deps struct {
 	Backend *cappbackend.Client
 	Log     *slog.Logger
 	Git     ports.GitProvider
+	// Credentials and AppAuth are built before the runtime, which uses them.
+	Credentials ports.CredentialProvider
+	AppAuth     ports.AppAuthProvider
 }
 
 type factory func(Deps, yaml.Node) (any, error)

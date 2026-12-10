@@ -290,7 +290,8 @@ Each generated app stores its data in one SQLite file on NFS, mounted into its m
 | Export layout | `<export>/<cluster>/<namespace>/<app>/` (studio creates the app directory through the Capp's NFS volume) |
 | Permissions | writable by the UID the app runs as (`node`, UID 1000 in `node:24-alpine`), or `root_squash` off with group-writable directories |
 | Locking | the SQLite file uses a rollback journal (`journal_mode=DELETE`, not WAL), with a 10 s busy timeout. It needs working POSIX locks on the export: NFSv4, or NFSv3 with `lockd`. |
-| Capacity | per app, as studio requests it in the Capp's NFS volume (plan 3) |
+| Capacity | `nfs.capacity` in studio's config (default `1Gi`), the same for every app, requested in the Capp's NFS volume `data` |
+| Mount | `/data` in the main Capp; the database is `/data/app.db` |
 
 If an app logs `database is locked`, see §10.
 
@@ -376,11 +377,11 @@ Functions get no environment variables of their own (cfunc mounts Secrets, it do
 | `PORT` | `8080` | — | — |
 | `RCS_APP_ID` | `<cluster>/<namespace>/<app>` | same (file) | — |
 | `RCS_DATA_PROVIDER` | `sqlite` | `http` (file) | `sqlite` (throwaway file in `.data/`) |
-| `RCS_DATA_SQLITE_PATH` | path on the NFS mount | — | default |
+| `RCS_DATA_SQLITE_PATH` | `/data/app.db` (the NFS volume) | — | default |
 | `RCS_DATA_URL` | — | the main Capp's internal URL + `/_rcs/data` (file) | — |
-| `RCS_DATA_TOKEN` | required: the endpoint refuses to start without it | same value (file) | random |
+| `RCS_DATA_TOKEN` | from the runtime Secret `studio-rt-<app>` (`secretKeyRef`); the endpoint refuses to start without it | same value (file) | random |
 | `RCS_AUTH_MODE` | `broker` | — | `preview` |
-| `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL`, `RCS_AUTH_LOGIN_URL` | from the login broker (plan 4) | — | — |
+| `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL`, `RCS_AUTH_LOGIN_URL` | `<publicURL>`, `<publicURL>/.well-known/jwks.json`, `<publicURL>/app-login` (studio's login broker; served by plan 4) | — | — |
 | `RCS_MANIFEST_PATH` | default `./rcs-app.yaml` | not used: the manifest is built into the bundle | default |
 
 Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `/_rcs/auth/callback` (login callback), `/api/me` (current user). On the workspace: `/_ws/*` (agent API) and `/_rcs/preview-login`.
@@ -512,6 +513,36 @@ These have no options; they decide how studio must be exposed and run.
   A dropped stream resumes from `Last-Event-ID`, so a timeout costs a reconnect, not events.
 - **Restarts:** on SIGTERM studio closes event streams, cancels running rounds (they end `cancelled`, with their edits kept) and exits within 30 s; set `terminationGracePeriodSeconds` to at least 40. A workspace is not deleted on restart, and its session continues after it.
 - **Workspaces of abandoned sessions:** a session whose tab was closed keeps its workspace until its owner ends it, or another user takes the app over and ends it. Studio cannot delete it on its own: that needs the user's token. To free their quota, delete abandoned ones by hand with `kubectl delete capp studio-ws-<app> -n <namespace>`. Studio recreates the workspace when the app is opened again.
+
+### 8.9 Publishing: image (`builder`, driver `imagebuild`), app (`runtime`, driver `capp`), login (`appAuth`, driver `broker`)
+
+Publishing (`POST …/apps/:app/publish`) merges `studio/draft` into `main` as the user, then builds `main`'s head and deploys it, all through capp-backend as the user. **Sync** (`POST …/apps/:app/sync`) does the same for `main` as it is, with no merge: use it after a change made directly in GitLab. Before anything is pushed, studio checks the namespace prerequisites (§6): `studio-registry` and `studio-git` always, and the cfunc pool only when the app has functions. If one is missing, the answer is `412` with the list. If `main` changed outside studio in a way that conflicts, the answer is `409` and nothing is pushed; starting a session merges `main` into the draft so the conflict can be resolved there.
+
+| Key | Default | Meaning |
+|---|---|---|
+| `registry.host` | required | the registry ImageBuild pushes to and Capps pull from |
+| `registry.project` | `rcs-apps` | image path prefix: `<host>/<project>/<cluster>/<namespace>/<app>:latest` |
+| `clusters[].appHostname` | required | the app's public hostname. It must contain `{app}` and `{namespace}`, resolve to the cluster's ingress (wildcard DNS), and be covered by a certificate the Capp operator can issue (`tlsEnabled: true`). Every DNS label must be at most 63 characters; studio refuses app names that would break this. |
+| `nfs.server`, `nfs.exportPath`, `nfs.capacity` | required, required, `1Gi` | app data (§5.4). Publishing is refused while they are unset. |
+| `cfunc.pool` | `studio-node` | the cfunc pool functions run in (§6) |
+| `runtime.options.size` | `small` | the Capp size when `rcs-app.yaml` sets no `spec.service.size` |
+
+What a publish creates or updates, per app, in its namespace:
+
+- **ImageBuild `<app>`** (image-builder-operator): `gitUrl` = the GitLab clone URL, `revision` = `main`'s head, `cloneSecret: studio-git`, `buildFileMode: Present` (the template's Dockerfile), `outputImage` as above, `pushSecret: studio-registry`. A later publish replaces its spec, and the new revision starts a build.
+- **Secret `studio-rt-<app>`**: `RCS_DATA_PROVIDER=http`, `RCS_DATA_URL=http://<app>.<namespace>.svc.cluster.local/_rcs/data`, `RCS_DATA_TOKEN` (32 random bytes), `RCS_APP_ID`. It is created once and never regenerated, so the data token stays the same across publishes. Delete it only together with a restart of the app.
+- **Capp `<app>`**: container `app`; `imageUpdate` tracks `<image>` tag `latest` with `credentialsSecretRef: studio-registry`, so the operator rolls out each new build (§5.3 sets the polling interval). It also gets `imagePullSecrets: [studio-registry]`, `containerPort` from `spec.service.port`, the size, and **`maxReplicas: 1`** (one SQLite writer). The NFS volume `data` is mounted at `/data`, at `<exportPath>/<cluster>/<namespace>/<app>`. The route is `appHostname` with TLS. Env is `spec.service.env` plus the §8.1 variables. A later publish replaces the whole spec.
+- **cfunc functions `<app>-<function>`**: one per function in `rcs-app.yaml`. Each gets `pool`, `source {url, ref: <revision>, path: functions/<name>/dist/index.js, build: false}` (the bundle the build check committed), the runtime Secret as a secret volume, and the triggers (`http` with its path and method, `cron` with its schedule). A function removed from `rcs-app.yaml` is deleted on the next publish.
+
+Refused at publish (`422`, nothing deployed): `spec.auth.enabled: false` (generated apps always require login), and `spec.service.env` names starting with `RCS_` or equal to `PORT`.
+
+**Publish status** (`GET …/apps/:app/publishes/:id`, which the UI polls) moves through these phases:
+
+- `building`, until the ImageBuild reports `Succeeded` for this revision (`Failed` gives `failed` with the build's message);
+- `deploying`, until the Capp is `Ready`, its image update is resolved, and the digest it runs equals the one the build pushed;
+- `live`.
+
+**`appAuth` / `broker`** has no options. It points apps at studio's own login broker under `publicURL` (plan 4). An app that is published before plan 4 is deployed starts, but its login redirects to a page studio does not serve yet.
 
 ---
 

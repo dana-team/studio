@@ -18,14 +18,28 @@ import (
 	"github.com/dana-team/studio/internal/config"
 	"github.com/dana-team/studio/internal/ports"
 	"github.com/dana-team/studio/internal/ports/portstest"
+	"github.com/dana-team/studio/internal/prereq"
 	"github.com/dana-team/studio/internal/session"
 )
 
 type sessionEnv struct {
-	srv   *Server
-	svc   *session.Service
-	store ports.Store
-	model *portstest.Model
+	srv     *Server
+	svc     *session.Service
+	store   ports.Store
+	model   *portstest.Model
+	builder *portstest.Builder
+}
+
+// lastBuildRevision is the revision of the last build started.
+func (se *sessionEnv) lastBuildRevision() string {
+	return se.builder.Specs[len(se.builder.Specs)-1].Revision
+}
+
+// okPrereqs reports every prerequisite ok.
+type okPrereqs struct{}
+
+func (okPrereqs) Check(context.Context, ports.Caller, string, string) ([]prereq.Item, error) {
+	return []prereq.Item{{ID: "registry-secret", Status: prereq.OK}, {ID: "git-secret", Status: prereq.OK}, {ID: "cfunc-pool", Status: prereq.OK}}, nil
 }
 
 func newSessionEnv(t *testing.T) *sessionEnv {
@@ -38,14 +52,15 @@ func newSessionEnv(t *testing.T) *sessionEnv {
 	}
 	t.Cleanup(func() { st.Close() })
 	cfg := &config.Config{Clusters: []config.Cluster{{Name: "c1", AppHostname: "{app}.apps.example.com", WorkspaceHostname: "ws-{app}.apps.example.com"}}}
-	model := &portstest.Model{}
+	model, builder := &portstest.Model{}, &portstest.Builder{}
 	svc := session.New(session.Deps{Config: cfg, Store: st, Git: portstest.NewGit(), Access: &portstest.AccessSync{}, Template: portstest.Template{},
-		Preview: portstest.NewPreview(), Model: model})
+		Preview: portstest.NewPreview(), Model: model, Builder: builder, Runtime: &portstest.Runtime{}, Credentials: portstest.Credentials{}, Prereqs: okPrereqs{}})
 	t.Cleanup(svc.Close)
 	srv := NewServer(Deps{Config: cfg, Backend: cappbackend.New(f.srv.URL, f.srv.Client()), Store: st})
 	RegisterApps(srv, svc)
 	RegisterSessions(srv, svc)
-	return &sessionEnv{srv: srv, svc: svc, store: st, model: model}
+	RegisterPublish(srv, svc)
+	return &sessionEnv{srv: srv, svc: svc, store: st, model: model, builder: builder}
 }
 
 func doJSON(e http.Handler, method, path, token, body string) (int, map[string]any) {

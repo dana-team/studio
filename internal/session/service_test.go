@@ -29,6 +29,9 @@ type env struct {
 	access  *portstest.AccessSync
 	preview *portstest.Preview
 	model   *portstest.Model
+	builder *portstest.Builder
+	runtime *portstest.Runtime
+	prereqs *fakePrereqs
 	mu      sync.Mutex
 	now     time.Time
 }
@@ -43,9 +46,12 @@ func newEnv(t *testing.T) *env {
 	cfg := &config.Config{Clusters: []config.Cluster{{
 		Name: "c1", AppHostname: "{app}-{namespace}.apps.example.com", WorkspaceHostname: "studio-ws-{app}-{namespace}.apps.example.com",
 	}}}
+	cfg.Registry.Host, cfg.Registry.Project = "registry.example.com", "rcs-apps"
 	e := &env{store: st, git: portstest.NewGit(), access: &portstest.AccessSync{}, preview: portstest.NewPreview(), model: &portstest.Model{},
+		builder: &portstest.Builder{}, runtime: &portstest.Runtime{}, prereqs: &fakePrereqs{},
 		now: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}
 	e.svc = New(Deps{Config: cfg, Store: st, Git: e.git, Access: e.access, Template: portstest.Template{}, Preview: e.preview, Model: e.model,
+		Builder: e.builder, Runtime: e.runtime, Credentials: portstest.Credentials{}, Prereqs: e.prereqs,
 		Now: func() time.Time { e.mu.Lock(); defer e.mu.Unlock(); return e.now }})
 	t.Cleanup(e.svc.Close)
 	return e

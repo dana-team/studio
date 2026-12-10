@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–13 are complete and pushed (last: `feat(sdk): functions read the runtime secret Fission mounts`). Resume at Task 14 (Builder, Runtime, AppAuth broker env, publish).** `main.go` now wires every port except builder/runtime/appAuth (Task 14). Fakes of every port are in `internal/ports/portstest` (Task 14 adds Builder/Runtime fakes there). The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
+**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–14 are complete and pushed (last: `feat(core): ImageBuild builder, Capp and cfunc runtime, and publish`). Resume at Task 15 (Dockerfile, Helm chart, guide, end-to-end procedure).** `main.go` now wires every port. The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
 
 **Goal:** Build the `studio` service: a Go API that lets a logged-in capp-backend user create an app in one of their namespaces, edit it by chat with a coding model against a live preview workspace, commit every round to git, and publish it as a Capp (plus cfunc functions) built by an ImageBuild.
 
@@ -427,14 +427,14 @@ Fission functions get no environment variables of their own (cfunc's `FunctionRe
   - `PublishStatus(appID, id)`: phase `building` until the build is `Succeeded` (`Failed` → `failed` with its message); then `deploying` until the Capp is `Ready` and `ImageUpdateResolved` with `resolvedDigest` equal to the digest in `latestImage`; then `live`. Each call updates the Store.
 - Routes: `POST …/apps/:app/publish` (202), `POST …/apps/:app/sync` (202), `GET …/apps/:app/publishes`, `GET …/apps/:app/publishes/:id`.
 
-- [ ] **Step 1: Write the failing tests** (Review Focus 5 throughout):
+- [x] **Step 1: Write the failing tests** (Review Focus 5 throughout):
   - Builder: `TestEnsure_CreateThenUpdateOn409`.
   - Runtime: `TestApply_FirstPublishCreatesAll` (the recorded Capp and function requests match the spec above, including `maxReplicas: 1`, `build: false`, the secret volume); `TestApply_SecondPublishUpdatesNotDuplicates`; `TestApply_RuntimeSecretNeverRegenerated`; `TestApply_RemovedFunctionDeleted`; `TestApply_ReservedEnvRejected`; `TestApply_AuthDisabledRejected`.
   - Publish: `TestPublish_MergesAndBuildsAtMainHead`; `TestPublish_MainConflict409NothingPushed`; `TestPublish_MissingPrereqs412`; `TestPublish_DuringRound409`; `TestPublishStatus_Phases` (building → deploying → live; a failed build → failed).
-- [ ] **Step 2:** Run → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the full Go suite and root `npm test` → PASS. Update `docs/deployment.md` §5.4 (the NFS path per app), §8 (runtime and builder settings, `registry`, `appHostname` DNS and TLS) and §8.1 (the main Capp column as implemented).
-- [ ] **Step 5:** Commit `feat(core): ImageBuild builder, Capp and cfunc runtime, and publish`.
+- [x] **Step 2:** Run → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run the full Go suite and root `npm test` → PASS. Update `docs/deployment.md` §5.4 (the NFS path per app), §8 (runtime and builder settings, `registry`, `appHostname` DNS and TLS) and §8.1 (the main Capp column as implemented).
+- [x] **Step 5:** Commit `feat(core): ImageBuild builder, Capp and cfunc runtime, and publish`.
 
 ---
 

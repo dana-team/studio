@@ -58,7 +58,7 @@ func run(path string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	deps.Git = git
+	deps.Git, deps.Credentials = git, creds
 	access, err := registry.Build[ports.AccessSync]("accessSync", cfg.AccessSync.Driver, deps, cfg.AccessSync.Options)
 	if err != nil {
 		return err
@@ -75,15 +75,31 @@ func run(path string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	appAuth, err := registry.Build[ports.AppAuthProvider]("appAuth", cfg.AppAuth.Driver, deps, cfg.AppAuth.Options)
+	if err != nil {
+		return err
+	}
+	deps.AppAuth = appAuth
+	builder, err := registry.Build[ports.Builder]("builder", cfg.Builder.Driver, deps, cfg.Builder.Options)
+	if err != nil {
+		return err
+	}
+	runtime, err := registry.Build[ports.Runtime]("runtime", cfg.Runtime.Driver, deps, cfg.Runtime.Options)
+	if err != nil {
+		return err
+	}
+	prereqs := prereq.New(deps.Backend, creds, cfg)
 	sessions := session.New(session.Deps{
-		Config: cfg, Store: store, Git: git, Access: access, Template: tpl, Preview: preview, Model: model, Log: log,
+		Config: cfg, Store: store, Git: git, Access: access, Template: tpl, Preview: preview, Model: model,
+		Builder: builder, Runtime: runtime, Credentials: creds, Prereqs: prereqs, Log: log,
 	})
 
 	gin.SetMode(gin.ReleaseMode)
 	srv := api.NewServer(api.Deps{Config: cfg, Backend: deps.Backend, Store: store, Log: log})
-	api.RegisterPrereq(srv, prereq.New(deps.Backend, creds, cfg))
+	api.RegisterPrereq(srv, prereqs)
 	api.RegisterApps(srv, sessions)
 	api.RegisterSessions(srv, sessions)
+	api.RegisterPublish(srv, sessions)
 	// Request contexts end when shutdown starts, so event streams close
 	// instead of holding the shutdown for its whole timeout.
 	baseCtx, endRequests := context.WithCancel(context.Background())
