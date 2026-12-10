@@ -8,6 +8,8 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:mock": "STUDIO_MOCK=1 vite",
+    "mock": "node mock-server/index.ts",
     "build": "tsc --noEmit -p . && vite build",
     "typecheck": "tsc --noEmit -p .",
     "test": "vitest run"
