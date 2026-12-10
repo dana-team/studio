@@ -174,6 +174,11 @@ func (c *Client) CreateSecret(ctx context.Context, caller ports.Caller, cluster,
 	return send[secrets.SecretResponse](ctx, c, caller.Token, http.MethodPost, nsPath(cluster, ns, "secrets"), req)
 }
 
+// UpdateSecret replaces the Secret's data (and its client labels, when req sets them).
+func (c *Client) UpdateSecret(ctx context.Context, caller ports.Caller, cluster, ns, name string, req secrets.SecretUpdateRequest) (secrets.SecretResponse, error) {
+	return send[secrets.SecretResponse](ctx, c, caller.Token, http.MethodPut, nsPath(cluster, ns, "secrets", name), req)
+}
+
 func (c *Client) DeleteSecret(ctx context.Context, caller ports.Caller, cluster, ns, name string) error {
 	return c.do(ctx, caller.Token, http.MethodDelete, nsPath(cluster, ns, "secrets", name), nil, nil)
 }
