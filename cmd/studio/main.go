@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -21,6 +22,7 @@ import (
 	"github.com/dana-team/studio/internal/ports"
 	"github.com/dana-team/studio/internal/prereq"
 	"github.com/dana-team/studio/internal/registry"
+	"github.com/dana-team/studio/internal/session"
 )
 
 func main() {
@@ -52,11 +54,42 @@ func run(path string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	git, err := registry.Build[ports.GitProvider]("git", cfg.Git.Driver, deps, cfg.Git.Options)
+	if err != nil {
+		return err
+	}
+	deps.Git = git
+	access, err := registry.Build[ports.AccessSync]("accessSync", cfg.AccessSync.Driver, deps, cfg.AccessSync.Options)
+	if err != nil {
+		return err
+	}
+	tpl, err := registry.Build[ports.Template]("template", cfg.Template.Driver, deps, cfg.Template.Options)
+	if err != nil {
+		return err
+	}
+	model, err := registry.Build[ports.ModelProvider]("model", cfg.Model.Driver, deps, cfg.Model.Options)
+	if err != nil {
+		return err
+	}
+	preview, err := registry.Build[ports.PreviewProvider]("preview", cfg.Preview.Driver, deps, cfg.Preview.Options)
+	if err != nil {
+		return err
+	}
+	sessions := session.New(session.Deps{
+		Config: cfg, Store: store, Git: git, Access: access, Template: tpl, Preview: preview, Model: model, Log: log,
+	})
 
 	gin.SetMode(gin.ReleaseMode)
 	srv := api.NewServer(api.Deps{Config: cfg, Backend: deps.Backend, Store: store, Log: log})
 	api.RegisterPrereq(srv, prereq.New(deps.Backend, creds, cfg))
-	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	api.RegisterApps(srv, sessions)
+	api.RegisterSessions(srv, sessions)
+	// Request contexts end when shutdown starts, so event streams close
+	// instead of holding the shutdown for its whole timeout.
+	baseCtx, endRequests := context.WithCancel(context.Background())
+	defer endRequests()
+	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return baseCtx }}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -71,7 +104,11 @@ func run(path string, log *slog.Logger) error {
 	log.Info("shutting down")
 	shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if err := httpSrv.Shutdown(shutdown); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	endRequests()
+	err = httpSrv.Shutdown(shutdown)
+	// Running rounds end as cancelled; their edits stay in the overlay.
+	sessions.Close()
+	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

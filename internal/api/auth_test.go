@@ -33,6 +33,8 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 			switch token {
 			case "t-alice":
 				io.WriteString(w, `{"username":"alice","groups":["team-a"]}`)
+			case "t-bob":
+				io.WriteString(w, `{"username":"bob","groups":["team-b"]}`)
 			case "t-passthrough":
 				w.WriteHeader(501)
 				io.WriteString(w, `{"error":{"code":"NOT_SUPPORTED","message":"whoami is not supported"}}`)

@@ -1,0 +1,261 @@
+package api
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+
+	"github.com/dana-team/studio/internal/adapters/store/sqlite"
+	"github.com/dana-team/studio/internal/cappbackend"
+	"github.com/dana-team/studio/internal/config"
+	"github.com/dana-team/studio/internal/ports"
+	"github.com/dana-team/studio/internal/ports/portstest"
+	"github.com/dana-team/studio/internal/session"
+)
+
+type sessionEnv struct {
+	srv   *Server
+	svc   *session.Service
+	store ports.Store
+	model *portstest.Model
+}
+
+func newSessionEnv(t *testing.T) *sessionEnv {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	f := newFakeBackend(t)
+	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "s.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg := &config.Config{Clusters: []config.Cluster{{Name: "c1", AppHostname: "{app}.apps.example.com", WorkspaceHostname: "ws-{app}.apps.example.com"}}}
+	model := &portstest.Model{}
+	svc := session.New(session.Deps{Config: cfg, Store: st, Git: portstest.NewGit(), Access: &portstest.AccessSync{}, Template: portstest.Template{},
+		Preview: portstest.NewPreview(), Model: model})
+	t.Cleanup(svc.Close)
+	srv := NewServer(Deps{Config: cfg, Backend: cappbackend.New(f.srv.URL, f.srv.Client()), Store: st})
+	RegisterApps(srv, svc)
+	RegisterSessions(srv, svc)
+	return &sessionEnv{srv: srv, svc: svc, store: st, model: model}
+}
+
+func doJSON(e http.Handler, method, path, token, body string) (int, map[string]any) {
+	// A stream that should have been refused ends after the timeout with 200.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, method, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+token)
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	w := httptest.NewRecorder()
+	e.ServeHTTP(w, req)
+	var out map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &out)
+	return w.Code, out
+}
+
+// startSession creates app shop as alice and starts her session.
+func (se *sessionEnv) startSession(t *testing.T) string {
+	t.Helper()
+	code, body := doJSON(se.srv, "POST", "/api/v1/clusters/c1/namespaces/ns1/apps", "t-alice", `{"name":"shop"}`)
+	if code != 201 {
+		t.Fatalf("create app %d %v", code, body)
+	}
+	code, body = doJSON(se.srv, "POST", "/api/v1/clusters/c1/namespaces/ns1/apps/shop/sessions", "t-alice", "")
+	if code != 201 {
+		t.Fatalf("start session %d %v", code, body)
+	}
+	if _, leaked := body["workspaceToken"]; leaked {
+		t.Fatal("workspace token in the response")
+	}
+	return body["id"].(string)
+}
+
+func TestAppRoutes(t *testing.T) {
+	se := newSessionEnv(t)
+	se.startSession(t)
+	code, body := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps", "t-alice", "")
+	if items, _ := body["items"].([]any); code != 200 || len(items) != 1 {
+		t.Fatalf("list %d %v", code, body)
+	}
+	if code, body := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps/shop", "t-alice", ""); code != 200 || body["cloneUrl"] == "" {
+		t.Fatalf("get %d %v", code, body)
+	}
+	if code, _ := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps/nope", "t-alice", ""); code != 404 {
+		t.Fatalf("missing app %d", code)
+	}
+	if code, body := doJSON(se.srv, "POST", "/api/v1/clusters/c1/namespaces/ns1/apps", "t-alice", `{"name":"Bad"}`); code != 400 || errCode(body) != "INVALID_NAME" {
+		t.Fatalf("bad name %d %v", code, body)
+	}
+	if code, _ := doJSON(se.srv, "POST", "/api/v1/clusters/c1/namespaces/ns1/apps", "t-alice", `{"name":"shop"}`); code != 409 {
+		t.Fatalf("duplicate %d", code)
+	}
+	// Another user: the app is locked by alice.
+	code, body = doJSON(se.srv, "POST", "/api/v1/clusters/c1/namespaces/ns1/apps/shop/sessions", "t-bob", "")
+	if e, _ := body["error"].(map[string]any); code != 409 || e["owner"] != "alice" {
+		t.Fatalf("locked %d %v", code, body)
+	}
+	// Reattach.
+	if code, _ := doJSON(se.srv, "POST", "/api/v1/clusters/c1/namespaces/ns1/apps/shop/sessions", "t-alice", ""); code != 200 {
+		t.Fatalf("reattach %d", code)
+	}
+	// Namespace access is still enforced.
+	if code, _ := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/secret-ns/apps", "t-alice", ""); code != 403 {
+		t.Fatalf("secret-ns %d", code)
+	}
+}
+
+func TestSessionRoutes_OtherUser404(t *testing.T) {
+	se := newSessionEnv(t)
+	id := se.startSession(t)
+	routes := []struct{ method, path, body string }{
+		{"GET", "", ""},
+		{"POST", "/messages", `{"text":"hi"}`},
+		{"POST", "/cancel", ""},
+		{"POST", "/heartbeat", ""},
+		{"GET", "/events", ""},
+		{"GET", "/files", ""},
+		{"GET", "/files/rcs-app.yaml", ""},
+		{"POST", "/preview-link", ""},
+		{"DELETE", "", ""},
+	}
+	for _, r := range routes {
+		if code, body := doJSON(se.srv, r.method, "/api/v1/sessions/"+id+r.path, "t-bob", r.body); code != 404 {
+			t.Errorf("bob %s %s: %d %v", r.method, r.path, code, body)
+		}
+	}
+	// The owner gets through (DELETE last).
+	for _, r := range routes {
+		if r.path == "/events" {
+			continue
+		}
+		if code, body := doJSON(se.srv, r.method, "/api/v1/sessions/"+id+r.path, "t-alice", r.body); code >= 300 {
+			t.Errorf("alice %s %s: %d %v", r.method, r.path, code, body)
+		}
+	}
+}
+
+func TestSessionRoutes_MessagesAndFiles(t *testing.T) {
+	se := newSessionEnv(t)
+	id := se.startSession(t)
+	se.model.Add(portstest.Write("web/P.tsx", "p"), portstest.Finish("Added P."))
+	code, body := doJSON(se.srv, "POST", "/api/v1/sessions/"+id+"/messages", "t-alice", `{"text":"add P"}`)
+	if code != 202 || body["round"] != float64(1) {
+		t.Fatalf("message %d %v", code, body)
+	}
+	if code, body := doJSON(se.srv, "POST", "/api/v1/sessions/"+id+"/messages", "t-alice", `{"text":" "}`); code != 400 {
+		t.Fatalf("empty message %d %v", code, body)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		_, body = doJSON(se.srv, "GET", "/api/v1/sessions/"+id, "t-alice", "")
+		rounds, _ := body["rounds"].([]any)
+		if len(rounds) == 1 && rounds[0].(map[string]any)["status"] == "committed" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("round not committed: %v", body)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	req := httptest.NewRequest("GET", "/api/v1/sessions/"+id+"/files/web/P.tsx", nil)
+	req.Header.Set("Authorization", "Bearer t-alice")
+	w := httptest.NewRecorder()
+	se.srv.ServeHTTP(w, req)
+	if w.Code != 200 || w.Body.String() != "p" {
+		t.Fatalf("file %d %q", w.Code, w.Body.String())
+	}
+}
+
+// readEvents reads SSE events from a live server until n arrive.
+func readEvents(t *testing.T, url, lastID string, n int) []eventJSON {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	req, _ := http.NewRequestWithContext(ctx, "GET", url, nil)
+	req.Header.Set("Authorization", "Bearer t-alice")
+	if lastID != "" {
+		req.Header.Set("Last-Event-ID", lastID)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" {
+		t.Fatalf("events %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	var out []eventJSON
+	var id string
+	sc := bufio.NewScanner(resp.Body)
+	for len(out) < n && sc.Scan() {
+		line := sc.Text()
+		switch {
+		case strings.HasPrefix(line, "id: "):
+			id = strings.TrimPrefix(line, "id: ")
+		case strings.HasPrefix(line, "data: "):
+			var ev eventJSON
+			if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev); err != nil {
+				t.Fatal(err)
+			}
+			if ev.Seq > 0 && id != strconvI(ev.Seq) {
+				t.Fatalf("id line %q for seq %d", id, ev.Seq)
+			}
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+func strconvI(n int64) string { b, _ := json.Marshal(n); return string(b) }
+
+func TestEvents_ResumeFromLastEventID(t *testing.T) {
+	se := newSessionEnv(t)
+	id := se.startSession(t)
+	ts := httptest.NewServer(se.srv)
+	defer ts.Close()
+	all, err := se.store.EventsAfter(context.Background(), id, 0)
+	if err != nil || len(all) == 0 {
+		t.Fatal(all, err)
+	}
+	se.store.AppendEvent(context.Background(), id, "x.one", map[string]int{"n": 1})
+	se.store.AppendEvent(context.Background(), id, "x.two", map[string]int{"n": 2})
+	last := all[len(all)-1].Seq
+	got := readEvents(t, ts.URL+"/api/v1/sessions/"+id+"/events", strconvI(last), 2)
+	if len(got) != 2 || got[0].Type != "x.one" || got[1].Type != "x.two" || got[0].Seq != last+1 {
+		t.Fatalf("got %+v", got)
+	}
+	// ?after= works the same.
+	got = readEvents(t, ts.URL+"/api/v1/sessions/"+id+"/events?after="+strconvI(last+1), "", 1)
+	if got[0].Type != "x.two" {
+		t.Fatalf("after: %+v", got)
+	}
+}
+
+func TestEvents_LiveAfterReplay(t *testing.T) {
+	se := newSessionEnv(t)
+	id := se.startSession(t)
+	ts := httptest.NewServer(se.srv)
+	defer ts.Close()
+	all, _ := se.store.EventsAfter(context.Background(), id, 0)
+	se.model.Add(portstest.Finish("Nothing to change."))
+	go func() {
+		time.Sleep(100 * time.Millisecond)
+		doJSON(se.srv, "POST", "/api/v1/sessions/"+id+"/messages", "t-alice", `{"text":"hi"}`)
+	}()
+	got := readEvents(t, ts.URL+"/api/v1/sessions/"+id+"/events", "", len(all)+2)
+	if got[len(all)].Type != "round.started" {
+		t.Fatalf("live events %+v", got[len(all):])
+	}
+	se.svc.Close()
+}

@@ -495,6 +495,22 @@ A round is one message from the user. The model edits the app only through studi
 - **When a round fails** (step limit, failing checks, a model or workspace error), nothing is committed; the edits stay in the session's draft and the user can send another message.
 - **Sizing:** a round costs at most `maxSteps` model calls plus `maxCheckAttempts` × (install + 3 checks) in the workspace. Raise `maxSteps` for weaker models that read many files; lower `historyRounds` if the model's context window is small (each round adds its request and summary).
 
+### 8.8 Sessions, rounds and the event stream
+
+These have no options; they decide how studio must be exposed and run.
+
+- **One session per app.** A session holds a 2-minute lease on its app, renewed by the UI's heartbeat (`POST /api/v1/sessions/:id/heartbeat`). Another user who opens the app meanwhile gets `409 LOCKED` with the owner's name. Once the lease runs out they can take the app over, which ends the earlier session. The same user in a second tab rejoins the same session.
+- **Creating an app** creates the GitLab project, commits the template to `main` as the user, creates `studio/draft`, and syncs repository access (§8.3). Access sync failures do not stop creation; they come back as `warnings` in the response. A repository that already has a `main` branch with a valid `rcs-app.yaml` is adopted as is. One without it is refused with `409 NOT_AN_APP`.
+- **Starting a session** merges `main` into `studio/draft`, starts the workspace (§8.6) and uploads the draft. If the merge conflicts, the files are committed with conflict markers and the first round asks the agent to resolve them.
+- **Each round** runs in the background with the user's token. On success it commits to `studio/draft` as the user and pushes. A failed round ends with a reason: `step_limit`, `checks_failed`, `model_error`, `auth_expired` (capp-backend answered 401: the user logs in again), `draft_moved` (someone pushed to `studio/draft`; the next round commits on top), `workspace_error`, `cancelled`, `interrupted` (studio restarted mid-round) or `internal_error` (see studio's log). The edits made so far stay in the session either way.
+- **The event stream** `GET /api/v1/sessions/:id/events` is Server-Sent Events. It stays open for the whole session, with a comment line every 15 s. In front of studio, an Ingress or Route must:
+  - not buffer responses (studio sends `X-Accel-Buffering: no`, which ingress-nginx honours);
+  - allow idle reads of at least 60 s (ingress-nginx: `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"`; an OpenShift Route: `haproxy.router.openshift.io/timeout: 1h`).
+
+  A dropped stream resumes from `Last-Event-ID`, so a timeout costs a reconnect, not events.
+- **Restarts:** on SIGTERM studio closes event streams, cancels running rounds (they end `cancelled`, with their edits kept) and exits within 30 s; set `terminationGracePeriodSeconds` to at least 40. A workspace is not deleted on restart, and its session continues after it.
+- **Workspaces of abandoned sessions:** a session whose tab was closed keeps its workspace until its owner ends it, or another user takes the app over and ends it. Studio cannot delete it on its own: that needs the user's token. To free their quota, delete abandoned ones by hand with `kubectl delete capp studio-ws-<app> -n <namespace>`. Studio recreates the workspace when the app is opened again.
+
 ---
 
 ## 9. Verification after install

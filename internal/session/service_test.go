@@ -1,0 +1,550 @@
+package session
+
+import (
+	"context"
+	"errors"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/dana-team/studio/internal/adapters/store/sqlite"
+	"github.com/dana-team/studio/internal/cappbackend"
+	"github.com/dana-team/studio/internal/config"
+	"github.com/dana-team/studio/internal/ports"
+	"github.com/dana-team/studio/internal/ports/portstest"
+)
+
+var (
+	alice = ports.Caller{Token: "t-alice", Username: "alice"}
+	bob   = ports.Caller{Token: "t-bob", Username: "bob"}
+)
+
+type env struct {
+	svc     *Service
+	store   ports.Store
+	git     *portstest.Git
+	access  *portstest.AccessSync
+	preview *portstest.Preview
+	model   *portstest.Model
+	mu      sync.Mutex
+	now     time.Time
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	st, err := sqlite.Open(sqlite.Options{Path: filepath.Join(t.TempDir(), "studio.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	cfg := &config.Config{Clusters: []config.Cluster{{
+		Name: "c1", AppHostname: "{app}-{namespace}.apps.example.com", WorkspaceHostname: "studio-ws-{app}-{namespace}.apps.example.com",
+	}}}
+	e := &env{store: st, git: portstest.NewGit(), access: &portstest.AccessSync{}, preview: portstest.NewPreview(), model: &portstest.Model{},
+		now: time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)}
+	e.svc = New(Deps{Config: cfg, Store: st, Git: e.git, Access: e.access, Template: portstest.Template{}, Preview: e.preview, Model: e.model,
+		Now: func() time.Time { e.mu.Lock(); defer e.mu.Unlock(); return e.now }})
+	t.Cleanup(e.svc.Close)
+	return e
+}
+
+func (e *env) advance(d time.Duration) { e.mu.Lock(); e.now = e.now.Add(d); e.mu.Unlock() }
+
+var ctx = context.Background()
+
+func ref(app string) ports.RepoRef { return ports.RepoRef{Cluster: "c1", Namespace: "ns1", App: app} }
+
+func (e *env) app(t *testing.T, name string) ports.App {
+	t.Helper()
+	a, _, err := e.svc.CreateApp(ctx, alice, "c1", "ns1", name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func (e *env) session(t *testing.T, c ports.Caller, appID string) ports.Session {
+	t.Helper()
+	s, _, err := e.svc.StartSession(ctx, c, appID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// waitRound waits until round n of the session has ended.
+func (e *env) waitRound(t *testing.T, sessionID string, n int) ports.Round {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		rs, err := e.store.ListRounds(ctx, sessionID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rs {
+			if r.N == n && r.Status != ports.RoundRunning {
+				e.svc.waitIdle(sessionID)
+				return r
+			}
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("round %d of %s did not end", n, sessionID)
+	return ports.Round{}
+}
+
+func (e *env) events(t *testing.T, sessionID string) []ports.Event {
+	t.Helper()
+	evs, err := e.store.EventsAfter(ctx, sessionID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs
+}
+
+func eventOf(evs []ports.Event, typ string) (ports.Event, bool) {
+	for _, ev := range evs {
+		if ev.Type == typ {
+			return ev, true
+		}
+	}
+	return ports.Event{}, false
+}
+
+func TestCreateApp_SkeletonOnMainAndDraft(t *testing.T) {
+	e := newEnv(t)
+	a, warnings, err := e.svc.CreateApp(ctx, alice, "c1", "ns1", "shop")
+	if err != nil || len(warnings) != 0 {
+		t.Fatal(err, warnings)
+	}
+	if a.ID != "c1/ns1/shop" || a.CloneURL == "" || a.Template != "ts-react-hono" || a.CreatedBy != "alice" {
+		t.Fatalf("app %+v", a)
+	}
+	main, draft := e.git.Branch(ref("shop"), ports.BranchMain), e.git.Branch(ref("shop"), ports.BranchDraft)
+	if main == nil || draft == nil || main.Head != draft.Head || !strings.Contains(string(main.Tree["rcs-app.yaml"]), "name: shop") {
+		t.Fatalf("main %+v draft %+v", main, draft)
+	}
+	if c := e.git.Commits[0]; c.Author.Username != "alice" || c.Author.Name != "User alice" || c.Branch != ports.BranchMain {
+		t.Fatalf("commit %+v", c)
+	}
+	if got, err := e.store.GetApp(ctx, "c1/ns1/shop"); err != nil || got.Name != "shop" {
+		t.Fatalf("store: %+v %v", got, err)
+	}
+	if len(e.access.Calls) != 1 {
+		t.Fatal("access not synced")
+	}
+	if _, _, err := e.svc.CreateApp(ctx, alice, "c1", "ns1", "shop"); !errors.Is(err, ports.ErrExists) {
+		t.Fatalf("second create: %v", err)
+	}
+}
+
+func TestCreateApp_AdoptsExistingRepo(t *testing.T) {
+	e := newEnv(t)
+	tree := ports.FileTree{"rcs-app.yaml": []byte(portstest.Manifest("legacy") + "  functions:\n    - name: report\n      triggers:\n        - type: cron\n          schedule: \"0 * * * *\"\n"), "web/x.ts": []byte("x")}
+	head := e.git.SetBranch(ref("shop"), ports.BranchMain, tree)
+	a, _, err := e.svc.CreateApp(ctx, alice, "c1", "ns1", "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(e.git.Commits) != 0 {
+		t.Fatalf("committed to an adopted repo: %+v", e.git.Commits)
+	}
+	if d := e.git.Branch(ref("shop"), ports.BranchDraft); d == nil || d.Head != head {
+		t.Fatalf("draft %+v", d)
+	}
+	if !slices.Equal(a.Functions, []string{"report"}) {
+		t.Fatalf("functions %v", a.Functions)
+	}
+
+	// A main branch that is not a studio app is refused.
+	e.git.SetBranch(ref("other"), ports.BranchMain, ports.FileTree{"README.md": []byte("hi")})
+	var se *Error
+	if _, _, err := e.svc.CreateApp(ctx, alice, "c1", "ns1", "other"); !errors.As(err, &se) || se.Status != 409 {
+		t.Fatalf("non-app repo: %v", err)
+	}
+}
+
+func TestCreateApp_NameRules(t *testing.T) {
+	e := newEnv(t)
+	for _, name := range []string{"studio-x", "Bad", "", "a_b", "-a", strings.Repeat("a", 41)} {
+		var se *Error
+		if _, _, err := e.svc.CreateApp(ctx, alice, "c1", "ns1", name); !errors.As(err, &se) || se.Status != 400 {
+			t.Errorf("%q: %v", name, err)
+		}
+	}
+	// A valid name whose workspace hostname label would pass 63 characters.
+	var hl *Error
+	if _, _, err := e.svc.CreateApp(ctx, alice, "c1", strings.Repeat("n", 30), strings.Repeat("a", 30)); !errors.As(err, &hl) || hl.Status != 400 || !strings.Contains(hl.Message, "63") {
+		t.Errorf("long hostname label: %v", err)
+	}
+	if len(e.git.Repos) != 0 {
+		t.Fatal("repo created for a bad name")
+	}
+	var se *Error
+	if _, _, err := e.svc.CreateApp(ctx, alice, "nope", "ns1", "shop"); !errors.As(err, &se) || se.Status != 404 {
+		t.Fatalf("unknown cluster: %v", err)
+	}
+}
+
+func TestCreateApp_AccessSyncFailureIsWarning(t *testing.T) {
+	e := newEnv(t)
+	e.access.Err = errors.New("gitlab down")
+	_, warnings, err := e.svc.CreateApp(ctx, alice, "c1", "ns1", "shop")
+	if err != nil || len(warnings) != 1 || !strings.Contains(warnings[0], "gitlab down") {
+		t.Fatalf("err %v warnings %v", err, warnings)
+	}
+	e.access.Err, e.access.Report = nil, ports.SyncReport{Warnings: []string{"group g skipped"}}
+	if _, warnings, _ := e.svc.CreateApp(ctx, alice, "c1", "ns1", "shop2"); !slices.Equal(warnings, []string{"group g skipped"}) {
+		t.Fatalf("warnings %v", warnings)
+	}
+}
+
+func TestStartSession_LockedByOther409(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	e.session(t, alice, a.ID)
+	_, _, err := e.svc.StartSession(ctx, bob, a.ID)
+	var le *LockedError
+	if !errors.As(err, &le) || le.Owner != "alice" {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestStartSession_ReattachSameUser(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s1 := e.session(t, alice, a.ID)
+	if s1.Status != ports.SessionActive || s1.DraftHead == "" || s1.WorkspaceURL == "" {
+		t.Fatalf("session %+v", s1)
+	}
+	if ag := e.preview.AgentFor(a.Ref()); ag == nil || ag.PutTrees != 1 || ag.Snapshot()["rcs-app.yaml"] == nil {
+		t.Fatal("tree not uploaded")
+	}
+	s2, reattached, err := e.svc.StartSession(ctx, alice, a.ID)
+	if err != nil || !reattached || s2.ID != s1.ID {
+		t.Fatalf("reattach: %+v %v %v", s2, reattached, err)
+	}
+}
+
+func TestStartSession_TakeoverAfterExpiry(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s1 := e.session(t, alice, a.ID)
+	e.advance(3 * time.Minute)
+	s2, reattached, err := e.svc.StartSession(ctx, bob, a.ID)
+	if err != nil || reattached || s2.Owner != "bob" {
+		t.Fatalf("takeover: %+v %v", s2, err)
+	}
+	old, _ := e.store.GetSession(ctx, s1.ID)
+	if old.Status != ports.SessionEnded {
+		t.Fatalf("old session %s", old.Status)
+	}
+	if _, err := e.svc.SendMessage(ctx, alice, s1.ID, "hi"); err == nil {
+		t.Fatal("message to a taken-over session accepted")
+	}
+}
+
+func TestStartSession_ConflictStartsResolveRound(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	e.git.Conflicts = []string{"web/App.tsx"}
+	s := e.session(t, alice, a.ID)
+	ev, ok := eventOf(e.events(t, s.ID), "session.conflict")
+	if !ok || !strings.Contains(string(ev.Data), "web/App.tsx") {
+		t.Fatalf("conflict event %v", ev)
+	}
+	r := e.waitRound(t, s.ID, 1)
+	if !strings.HasPrefix(r.Request, "Resolve the git merge conflict markers in: web/App.tsx") {
+		t.Fatalf("round %+v", r)
+	}
+}
+
+func TestRound_CommitsAsCallerAndClearsOverlay(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.model.Add(portstest.Write("web/Page.tsx", "export const P = 1\n"), portstest.Finish("Added a page."))
+	n, err := e.svc.SendMessage(ctx, alice, s.ID, "Add a page\nwith details")
+	if err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+	r := e.waitRound(t, s.ID, 1)
+	if r.Status != ports.RoundCommitted || r.CommitSHA == "" || r.Summary != "Added a page." {
+		t.Fatalf("round %+v", r)
+	}
+	c := e.git.Commits[len(e.git.Commits)-1]
+	if c.Branch != ports.BranchDraft || c.Author.Username != "alice" || string(c.Changes.Write["web/Page.tsx"]) != "export const P = 1\n" ||
+		!strings.HasPrefix(c.Message, "studio: Add a page\n\nAdd a page\nwith details") || !strings.Contains(c.Message, "Added a page.") {
+		t.Fatalf("commit %+v", c)
+	}
+	if ov, _ := e.store.Overlay(ctx, s.ID); len(ov.Write) != 0 {
+		t.Fatalf("overlay not cleared: %v", ov)
+	}
+	got, _ := e.store.GetSession(ctx, s.ID)
+	if got.DraftHead != r.CommitSHA {
+		t.Fatalf("draft head %s, commit %s", got.DraftHead, r.CommitSHA)
+	}
+	if ev, ok := eventOf(e.events(t, s.ID), "round.committed"); !ok || !strings.Contains(string(ev.Data), r.CommitSHA) {
+		t.Fatalf("committed event %v", ev)
+	}
+	if b, err := e.svc.File(ctx, alice, s.ID, "web/Page.tsx"); err != nil || string(b) != "export const P = 1\n" {
+		t.Fatalf("File: %q %v", b, err)
+	}
+
+	// The next round sees the first as history.
+	e.model.Add(portstest.Finish("Nothing to do."))
+	e.svc.SendMessage(ctx, alice, s.ID, "again")
+	e.waitRound(t, s.ID, 2)
+	req := e.model.Requests[len(e.model.Requests)-1]
+	if req.Messages[1].Content != "Add a page\nwith details" || req.Messages[2].Content != "Added a page." {
+		t.Fatalf("history %+v", req.Messages[1:3])
+	}
+}
+
+func TestRound_FailureKeepsOverlay(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	commits := len(e.git.Commits)
+	e.model.Add(portstest.Write("web/A.tsx", "a"), portstest.Reply{Err: ports.ErrStreamInterrupted})
+	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	r := e.waitRound(t, s.ID, 1)
+	if r.Status != ports.RoundFailed || r.Reason != "model_error" {
+		t.Fatalf("round %+v", r)
+	}
+	if len(e.git.Commits) != commits {
+		t.Fatal("failed round committed")
+	}
+	if ov, _ := e.store.Overlay(ctx, s.ID); string(ov.Write["web/A.tsx"]) != "a" {
+		t.Fatalf("overlay %v", ov)
+	}
+	if ev, ok := eventOf(e.events(t, s.ID), "round.failed"); !ok || !strings.Contains(string(ev.Data), "model_error") {
+		t.Fatalf("failed event %v", ev)
+	}
+	// Still usable: the next round commits the kept edit too.
+	e.svc.SendMessage(ctx, alice, s.ID, "again")
+	if r := e.waitRound(t, s.ID, 2); r.Status != ports.RoundCommitted {
+		t.Fatalf("round 2 %+v", r)
+	}
+	if string(e.git.Branch(ref("shop"), ports.BranchDraft).Tree["web/A.tsx"]) != "a" {
+		t.Fatal("kept edit not committed")
+	}
+}
+
+func TestRound_StepLimitAndChecks(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.model.Add(portstest.Reply{Msg: ports.Message{Content: "hmm"}}, portstest.Reply{Msg: ports.Message{Content: "hmm"}})
+	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if r := e.waitRound(t, s.ID, 1); r.Reason != "step_limit" {
+		t.Fatalf("round %+v", r)
+	}
+	e.preview.AgentFor(a.Ref()).Results["test"] = []ports.ExecResult{{ExitCode: 1, Output: "fail"}}
+	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if r := e.waitRound(t, s.ID, 2); r.Reason != "checks_failed" {
+		t.Fatalf("round %+v", r)
+	}
+}
+
+func TestRound_AuthExpired(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.preview.EnsureErr = func(n int, c ports.Caller) error {
+		return &cappbackend.Error{Status: 401, Code: "UNAUTHORIZED", Message: "token expired"}
+	}
+	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if r := e.waitRound(t, s.ID, 1); r.Status != ports.RoundFailed || r.Reason != "auth_expired" {
+		t.Fatalf("round %+v", r)
+	}
+}
+
+func TestRound_DraftMoved(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.git.BeforeCommit = func(repo, branch string) {
+		e.git.BeforeCommit = nil
+		d := e.git.Branch(ref("shop"), ports.BranchDraft)
+		d.Tree["web/hand.ts"] = []byte("by hand")
+		e.git.SetBranch(ref("shop"), ports.BranchDraft, d.Tree)
+	}
+	e.model.Add(portstest.Write("web/A.tsx", "a"), portstest.Finish("ok"))
+	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if r := e.waitRound(t, s.ID, 1); r.Reason != "draft_moved" {
+		t.Fatalf("round %+v", r)
+	}
+	// The next round commits the kept edit on top of the moved branch.
+	e.svc.SendMessage(ctx, alice, s.ID, "again")
+	if r := e.waitRound(t, s.ID, 2); r.Status != ports.RoundCommitted {
+		t.Fatalf("round 2 %+v", r)
+	}
+	d := e.git.Branch(ref("shop"), ports.BranchDraft)
+	if string(d.Tree["web/A.tsx"]) != "a" || string(d.Tree["web/hand.ts"]) != "by hand" {
+		t.Fatalf("draft %v", d.Tree)
+	}
+}
+
+func TestRound_RebuildsCrashedWorkspace(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.model.Add(portstest.Write("web/A.tsx", "a"), portstest.Reply{Err: ports.ErrStreamInterrupted})
+	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	e.waitRound(t, s.ID, 1)
+	ag := e.preview.AgentFor(a.Ref())
+	ag.PutTree(ctx, ports.FileTree{}) // the pod restarted with an empty disk
+	before := ag.PutTrees
+	e.svc.SendMessage(ctx, alice, s.ID, "again")
+	e.waitRound(t, s.ID, 2)
+	if ag.PutTrees != before+1 {
+		t.Fatalf("tree not re-uploaded: %d → %d", before, ag.PutTrees)
+	}
+	if snap := ag.Snapshot(); string(snap["web/A.tsx"]) != "a" || snap["rcs-app.yaml"] == nil {
+		t.Fatalf("workspace files %v", slices.Collect(func(yield func(string) bool) {
+			for k := range snap {
+				if !yield(k) {
+					return
+				}
+			}
+		}))
+	}
+}
+
+func TestSendMessage_ConcurrentOneWins(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	release := make(chan struct{})
+	e.model.Add(portstest.Reply{Wait: release, Msg: portstest.ToolCalls(portstest.Call("finish", map[string]string{"summary": "ok"}))})
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	for i := range 2 {
+		wg.Add(1)
+		go func() { defer wg.Done(); _, errs[i] = e.svc.SendMessage(ctx, alice, s.ID, "go") }()
+	}
+	wg.Wait()
+	close(release)
+	ok, running := 0, 0
+	for _, err := range errs {
+		switch {
+		case err == nil:
+			ok++
+		case errors.Is(err, ports.ErrRoundRunning):
+			running++
+		}
+	}
+	if ok != 1 || running != 1 {
+		t.Fatalf("errs %v", errs)
+	}
+	e.waitRound(t, s.ID, 1)
+}
+
+func TestCancel_EndsRoundCancelled(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.model.Add(portstest.Reply{Wait: make(chan struct{})})
+	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if err := e.svc.Cancel(ctx, alice, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.waitRound(t, s.ID, 1); r.Status != ports.RoundCancelled || r.Reason != "cancelled" {
+		t.Fatalf("round %+v", r)
+	}
+}
+
+func TestOtherUser_NotFound(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	checks := map[string]error{}
+	_, checks["get"] = e.svc.GetSession(ctx, bob, s.ID)
+	_, checks["send"] = e.svc.SendMessage(ctx, bob, s.ID, "x")
+	checks["cancel"] = e.svc.Cancel(ctx, bob, s.ID)
+	_, checks["heartbeat"] = e.svc.Heartbeat(ctx, bob, s.ID)
+	checks["end"] = e.svc.EndSession(ctx, bob, s.ID)
+	_, checks["link"] = e.svc.PreviewLink(ctx, bob, s.ID)
+	_, checks["files"] = e.svc.Files(ctx, bob, s.ID)
+	_, checks["file"] = e.svc.File(ctx, bob, s.ID, "rcs-app.yaml")
+	_, _, checks["subscribe"] = e.svc.Subscribe(ctx, bob, s.ID, 0)
+	for name, err := range checks {
+		if !errors.Is(err, ports.ErrNotFound) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestEndSession_DestroysAndReleases(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	if err := e.svc.EndSession(ctx, alice, s.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(e.preview.Destroyed) != 1 {
+		t.Fatal("workspace not destroyed")
+	}
+	if got, _ := e.store.GetSession(ctx, s.ID); got.Status != ports.SessionEnded {
+		t.Fatalf("status %s", got.Status)
+	}
+	// The lock is free: bob can start at once.
+	if _, _, err := e.svc.StartSession(ctx, bob, a.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHeartbeatAndPreviewLink(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.advance(time.Minute)
+	l, err := e.svc.Heartbeat(ctx, alice, s.ID)
+	if err != nil || !l.ExpiresAt.Equal(e.now.Add(LockTTL)) {
+		t.Fatalf("heartbeat %+v %v", l, err)
+	}
+	u1, err1 := e.svc.PreviewLink(ctx, alice, s.ID)
+	u2, err2 := e.svc.PreviewLink(ctx, alice, s.ID)
+	if err1 != nil || err2 != nil || u1 == u2 {
+		t.Fatalf("links %q %q %v %v", u1, u2, err1, err2)
+	}
+}
+
+func TestSubscribe_ReplayThenLive(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.svc.emit(s.ID, "a", map[string]int{"n": 1}, true)
+	e.svc.emit(s.ID, "b", map[string]int{"n": 2}, true)
+	past := e.events(t, s.ID)
+	ch, stop, err := e.svc.Subscribe(ctx, alice, s.ID, past[0].Seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	e.svc.emit(s.ID, "t", map[string]int{"n": 3}, false)
+	e.svc.emit(s.ID, "c", map[string]int{"n": 4}, true)
+	var want []string
+	for _, ev := range past[1:] {
+		want = append(want, ev.Type)
+	}
+	want = append(want, "t", "c")
+	var got []string
+	for len(got) < len(want) {
+		select {
+		case ev := <-ch:
+			if ev.Type != "preview.log" {
+				got = append(got, ev.Type)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("got %v, want %v", got, want)
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+}

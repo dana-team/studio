@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–11 are complete and pushed (last: `feat(core): agent loop with template tools and bounded checks`). Resume at Task 12 (sessions, rounds, event stream, app/session API, wiring every port in `main.go`).** Task 11 added `agent.Deps{Model, Workspace, Template, Limits}` and `agent.ErrWorkspace` (map it to `workspace_error`). The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
+**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–12 are complete and pushed (last: `feat(core): sessions, rounds, event stream and the app and session API`). Resume at Task 13 (SDK `mountedEnv`, SDK 0.2.0).** `main.go` now wires every port except builder/runtime/appAuth (Task 14). Fakes of every port are in `internal/ports/portstest` (Task 14 adds Builder/Runtime fakes there). The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
 
 **Goal:** Build the `studio` service: a Go API that lets a logged-in capp-backend user create an app in one of their namespaces, edit it by chat with a coding model against a live preview workspace, commit every round to git, and publish it as a Capp (plus cfunc functions) built by an ImageBuild.
 
@@ -374,16 +374,16 @@
   - `GET|DELETE /api/v1/sessions/:id`, `POST …/messages {text}` (202 `{round}`, 409 running), `POST …/cancel`, `POST …/heartbeat`, `GET …/events` (SSE: `id: <seq>` on persisted events, resumes from `Last-Event-ID` or `?after=`; heartbeat comment every 15 s; plan 4's UI reads it with `fetch`, because `EventSource` cannot send `Authorization`), `GET …/files`, `GET …/files/*path`, `POST …/preview-link` → `{url}`.
   - Session routes return 404 unless the caller owns the session (Review Focus 1).
 
-- [ ] **Step 1: Write the failing tests** with in-memory fakes of every port (put them in `internal/ports/portstest`, reused by Task 14) and the real SQLite store:
+- [x] **Step 1: Write the failing tests** with in-memory fakes of every port (put them in `internal/ports/portstest`, reused by Task 14) and the real SQLite store:
   - `TestCreateApp_SkeletonOnMainAndDraft`; `TestCreateApp_AdoptsExistingRepo`; `TestCreateApp_NameRules` (`studio-x`, `Bad`, too-long hostname label → 400); `TestCreateApp_AccessSyncFailureIsWarning`.
   - `TestStartSession_LockedByOther409` / `TestStartSession_ReattachSameUser` / `TestStartSession_TakeoverAfterExpiry` (Review Focus 4).
   - `TestStartSession_ConflictStartsResolveRound`.
   - `TestRound_CommitsAsCallerAndClearsOverlay`; `TestRound_FailureKeepsOverlay` (Review Focus 3); `TestRound_AuthExpired` (fake backend returns 401 mid-round → `round.failed` reason `auth_expired`); `TestRound_DraftMoved`; `TestRound_RebuildsCrashedWorkspace` (fake agent reports an empty tree → tree re-uploaded with the overlay); `TestSendMessage_ConcurrentOneWins` (Review Focus 4).
   - API: `TestSessionRoutes_OtherUser404` for every session route (Review Focus 1); `TestEvents_ResumeFromLastEventID`; `TestEvents_LiveAfterReplay`.
-- [ ] **Step 2:** Run `go test ./internal/session/ ./internal/api/` → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run the full Go suite → PASS.
-- [ ] **Step 5:** Commit `feat(core): sessions, rounds, event stream and the app and session API`.
+- [x] **Step 2:** Run `go test ./internal/session/ ./internal/api/` → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run the full Go suite → PASS.
+- [x] **Step 5:** Commit `feat(core): sessions, rounds, event stream and the app and session API`.
 
 ---
 

@@ -8,6 +8,7 @@ import (
 
 	"github.com/dana-team/studio/internal/cappbackend"
 	"github.com/dana-team/studio/internal/ports"
+	"github.com/dana-team/studio/internal/session"
 )
 
 // abort writes studio's error body: {"error": {"code": ..., "message": ...}}.
@@ -19,7 +20,15 @@ func abort(c *gin.Context, status int, code, message string) {
 // through with its message, which is meant for users; its 5xx become 502.
 func abortErr(c *gin.Context, err error) {
 	var be *cappbackend.Error
+	var se *session.Error
+	var le *session.LockedError
 	switch {
+	case errors.As(err, &le):
+		c.AbortWithStatusJSON(http.StatusConflict, gin.H{"error": gin.H{"code": "LOCKED", "message": le.Error(), "owner": le.Owner, "expiresAt": le.ExpiresAt}})
+	case errors.As(err, &se):
+		abort(c, se.Status, se.Code, se.Message)
+	case errors.Is(err, ports.ErrRoundRunning):
+		abort(c, http.StatusConflict, "ROUND_RUNNING", "a round is already running in this session; wait for it or cancel it")
 	case errors.As(err, &be) && be.Status < 500:
 		abort(c, be.Status, be.Code, be.Message)
 	case errors.As(err, &be):
