@@ -1,0 +1,43 @@
+{{- if eq .Values.deployAs "Capp" }}
+# Studio as a Capp (container-app-operator). It never scales to zero and
+# never runs twice; its store is SQLite on NFS with journalMode delete.
+apiVersion: rcs.dana.io/v1alpha1
+kind: Capp
+metadata:
+  name: {{ include "studio.fullname" . }}
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+spec:
+  scaleSpec:
+    minReplicas: 1
+    maxReplicas: 1
+  configurationSpec:
+    template:
+      metadata:
+        annotations:
+          checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        labels:
+          {{- include "studio.selectorLabels" . | nindent 10 }}
+      spec:
+        {{- with .Values.imagePullSecrets }}
+        imagePullSecrets:
+          {{- toYaml . | nindent 10 }}
+        {{- end }}
+        # Knative's default maximum; the event stream reconnects with Last-Event-ID.
+        timeoutSeconds: 600
+        containers:
+          {{- include "studio.container" . | nindent 10 }}
+        volumes:
+          {{- include "studio.configVolumes" . | nindent 10 }}
+  volumesSpec:
+    nfsVolumes:
+      - name: data
+        server: {{ required "capp.nfs.server is required when deployAs is Capp" .Values.capp.nfs.server }}
+        path: {{ required "capp.nfs.path is required when deployAs is Capp" .Values.capp.nfs.path }}
+        capacity:
+          storage: {{ .Values.capp.nfs.capacity }}
+  routeSpec:
+    hostname: {{ required "capp.hostname is required when deployAs is Capp" .Values.capp.hostname }}
+    tlsEnabled: true
+    routeTimeoutSeconds: 600
+{{- end }}

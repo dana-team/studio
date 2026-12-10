@@ -5,3 +5,4 @@ dist/
 .superpowers/
 coverage/
 /bin/
+.vitest/

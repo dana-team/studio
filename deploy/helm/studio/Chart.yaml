@@ -1,0 +1,6 @@
+apiVersion: v2
+name: studio
+description: RCS Studio, an in-cluster app generator whose apps run as Capps and cfunc functions
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

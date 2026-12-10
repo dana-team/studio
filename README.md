@@ -11,15 +11,17 @@ Open-source, air-gap friendly app generation for the RCS stack. A user describes
 | `sdk/` | `@rcs/sdk`: the manifest loader, data API, auth, functions contract and preview helpers used by generated apps |
 | `templates/` | App skeletons the model edits (`ts-react-hono`) |
 | `workspace/` | The live-preview workspace agent and its image |
+| `Dockerfile` | The studio API image: the binary plus the packed template |
+| `deploy/helm/studio/` | Helm chart: Deployment (default) or Capp, always one replica |
 | `docs/deployment.md` | **Deployment guide**: every dependency, mirror list and configuration needed to run studio |
 | `docs/specs/` | Design spec |
 | `docs/plans/` | Implementation plans, with progress |
 
-The Go core is being built by plan 3; the web UI arrives with plan 4.
+The Go API is complete (plan 3): apps, editing sessions with a live preview, the coding agent, commits to GitLab and publishing. The web UI, the login broker for generated apps and background jobs arrive with plan 4.
 
 ## Deploying
 
-See the [deployment guide](docs/deployment.md).
+See the [deployment guide](docs/deployment.md): build the images (§4), then `helm upgrade --install studio deploy/helm/studio -f my-values.yaml` (§8.10).
 
 > **Shared credentials (POC):** by default studio copies one registry robot account and one GitLab credential into every namespace that uses it. A team that can create builds or read Secrets in one of those namespaces can push over another team's images or clone another namespace's repositories. Replace the `shared` CredentialProvider to remove this risk; see [§7 of the guide](docs/deployment.md#7-credentials-and-the-shared-credential-risk).
 
@@ -32,4 +34,5 @@ npm install
 npm test          # all npm workspaces
 npm run typecheck
 make test-go vet fmt-check   # the Go service (never `go test ./...`: it would walk node_modules)
+scripts/check-helm.sh        # the Helm chart (needs helm 3)
 ```

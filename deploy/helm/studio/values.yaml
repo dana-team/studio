@@ -1,0 +1,139 @@
+# RCS Studio Helm values. docs/deployment.md §8.10 walks through every key.
+
+image:
+  repository: registry.example.com/rcs-studio/studio
+  tag: ""                 # default: the chart's appVersion
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+# Deployment (default) or Capp. Studio always runs exactly one replica:
+# its SQLite store has one writer and sessions keep running rounds in memory
+# (spec D12).
+deployAs: Deployment
+
+# Secret (created by you) with the keys STUDIO_MODEL_API_KEY,
+# STUDIO_GITLAB_TOKEN, STUDIO_REGISTRY_PASSWORD and STUDIO_GIT_CLONE_TOKEN.
+existingSecret: studio-secrets
+
+# Deployment mode: the store lives on this ReadWriteOnce volume.
+persistence:
+  enabled: true
+  size: 1Gi
+  storageClass: ""
+
+# Capp mode: the store lives on NFS (journalMode is forced to delete, since
+# WAL is unsafe on NFS), and the Capp gets its own route.
+capp:
+  hostname: ""            # required in Capp mode, e.g. studio.apps.example.com
+  nfs:
+    server: ""            # required in Capp mode
+    path: ""              # required in Capp mode, e.g. /exports/rcs-studio
+    capacity: 1Gi
+
+service:
+  port: 80
+
+# Deployment mode only. The event stream is a long-lived response: keep
+# buffering off and the read timeout long (docs/deployment.md §8.8).
+ingress:
+  enabled: false
+  className: ""
+  host: studio.example.com
+  tlsSecret: ""
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
+    nginx.ingress.kubernetes.io/proxy-buffering: "off"
+
+# Optional ConfigMap with a CA bundle (key below) for a private GitLab,
+# capp-backend, model endpoint or ingress CA.
+trustedCA:
+  configMap: ""
+  key: ca.crt
+
+resources:
+  requests: { cpu: 100m, memory: 256Mi }
+  limits: { memory: 1Gi }
+
+# Studio exits within 30 s of SIGTERM; give it a margin.
+terminationGracePeriodSeconds: 40
+
+# studio.yaml, rendered into a ConfigMap. Secrets never go here.
+config:
+  listen: ":8080"                          # default :8080
+  publicURL: ""                          # required: studio's own URL (login broker issuer)
+
+  cappBackend:
+    url: https://capp-backend.example.com  # required
+    timeout: 30s                           # default 30s
+
+  # Clusters studio deploys to (names as capp-backend knows them).
+  # {app} and {namespace} are substituted; each DNS label must stay <= 63 chars.
+  clusters:
+    - name: cluster-a
+      appHostname: "{app}-{namespace}.apps.cluster-a.example.com"
+      workspaceHostname: "studio-ws-{app}-{namespace}.apps.cluster-a.example.com"
+
+  # Image path: <host>/<project>/<cluster>/<namespace>/<app>:latest
+  registry:
+    host: registry.example.com
+    project: rcs-apps                      # default rcs-apps
+
+  cfunc:
+    pool: studio-node                      # default studio-node
+    flavor: node                           # default node; a capp-backend cfunc flavor
+
+  nfs:                                     # app data (spec D8); required to publish
+    server: nfs.example.com
+    exportPath: /exports/rcs-apps
+    capacity: 1Gi
+
+  agent:
+    maxSteps: 60                           # tool calls per round
+    maxCheckAttempts: 3                    # finish attempts per round
+    historyRounds: 10                      # earlier rounds sent to the model
+
+  # Ports: each names an adapter (driver) and its options.
+  store:
+    driver: sqlite
+    options:
+      path: /var/lib/studio/studio.db
+      journalMode: wal                     # wal (local disk) or delete (NFS)
+  model:
+    driver: openai
+    options:
+      baseURL: https://llm.example.com/v1
+      model: coder
+  git:
+    driver: gitlab
+    options:
+      url: https://gitlab.example.com
+      rootGroup: rcs-apps
+      keepMembers: [studio-bot, cfunc-bot]
+      groupSharePrefix: ""
+  accessSync:
+    driver: namespace-gitlab
+  credentials:
+    driver: shared
+    options:
+      registry: { host: registry.example.com, username: studio-robot }
+      git: { username: studio-clone }
+  template:
+    driver: ts-react-hono
+    options:
+      dir: /opt/studio/templates/ts-react-hono   # packed into the studio image
+      npmRegistry: https://npm.example.com/
+      baseImage: registry.example.com/mirror/node:24-alpine
+  preview:
+    driver: workspace-capp
+    options:
+      image: registry.example.com/rcs/studio-workspace:0.1.0
+      size: medium
+      readyTimeout: 3m
+  builder:
+    driver: imagebuild
+  runtime:
+    driver: capp
+    options:
+      size: small
+  appAuth:
+    driver: broker

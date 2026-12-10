@@ -1,0 +1,15 @@
+{{- if eq .Values.deployAs "Deployment" }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "studio.fullname" . }}
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "studio.selectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http1
+{{- end }}

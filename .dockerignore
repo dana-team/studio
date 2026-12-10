@@ -1,8 +1,11 @@
 .git
-.superpowers
-docs
 **/node_modules
 **/dist
+!templates/*/functions/*/dist
 **/.data
 **/.test-*
 *.log
+.superpowers/
+/bin/
+deploy/
+**/.vitest

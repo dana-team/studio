@@ -33,7 +33,7 @@ Each command below is marked **verified** (run while writing this guide, with th
 
 | Component | Runs as | Where | Built from |
 |---|---|---|---|
-| Studio API | Deployment or Capp | studio's namespace | `studio/` Go module (plan 3) |
+| Studio API | Deployment (default) or Capp, one replica, Helm chart `deploy/helm/studio` (§8.10) | studio's namespace | the repository's root `Dockerfile` (§4.4) |
 | Studio web UI + login broker | Deployment or Capp | studio's namespace | `studio/web` (plan 4) |
 | Workspace (live preview) | Capp, one per editing session, `minScale: 1` | the user's namespace | `workspace/Dockerfile` (this guide, §4.2) |
 | Generated app | Capp with `imageUpdate` | the user's namespace | the app repo's `Dockerfile`, built by an `ImageBuild` |
@@ -61,7 +61,8 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 | GitLab | any recent version with the Groups and Members API | app repos, access sync | §7 |
 | Container registry | OCI, with a robot account able to push under `rcs-apps/` | app images | §7 |
 | npm registry mirror | Verdaccio, Nexus, Artifactory or similar | image builds, workspace `npm install` | §3.2 |
-| OpenAI-compatible model API | a strong coding model | the studio agent | plan 3 |
+| OpenAI-compatible model API | a strong coding model, with streaming tool calls | the studio agent | §8.5 |
+| Helm | 3.x (chart verified with 3.21) | installing studio | §8.10 |
 
 **Two runtime constraints from the app side:**
 
@@ -83,7 +84,10 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 | image-builder-operator and its Helm chart | builds | `oci://ghcr.io/dana-team/helm-charts/image-builder-operator` |
 | buildah, as referenced by the `buildah-strategy-managed-push` ClusterBuildStrategy | builds | `kubectl get clusterbuildstrategy buildah-strategy-managed-push -o yaml` and look for `image:` |
 | Buildpacks images (`buildpacks-v3` strategy) | **not needed**: every generated app has a `Dockerfile` (`buildFile: Present`) | — |
-| studio API and web images | studio | plan 3 / plan 4 |
+| `golang:1.27-alpine` | studio image build stage (`GO_IMAGE`) | §4.4 |
+| `gcr.io/distroless/static:nonroot` (or any static base with CA certificates and a non-root user) | studio image runtime (`RUNTIME_IMAGE`) | §4.4 |
+| the studio API image | studio | built by you (§4.4) |
+| the studio web image | studio | plan 4 |
 
 ### 3.2 npm packages
 
@@ -108,6 +112,15 @@ Packages a generated app adds later are limited to the allow-list in the templat
 
 npm's `allowScripts` blocks esbuild's `postinstall` script. That is harmless: the script only optimizes how the binary is found, and esbuild works without it (verified by every template build in this guide). Do not allow install scripts in the mirror on esbuild's account.
 
+### 3.4 Go modules
+
+The studio image compiles studio from source, so its build needs the Go modules in `go.sum`. Either:
+
+- run a Go module proxy mirror (Athens, Artifactory or Nexus Go proxy) and pass `--build-arg GOPROXY=https://goproxy.internal` to the image build; list what to mirror with `go list -m all` on a connected machine; or
+- vendor on a connected machine (`go mod vendor`) and build with `GOFLAGS=-mod=vendor` (the Dockerfile copies `cmd`, `internal` and `schema`; add `vendor` to it).
+
+No Go module is downloaded at runtime.
+
 ---
 
 ## 4. Building and publishing the artifacts
@@ -118,7 +131,7 @@ All commands run from the studio repository root.
 
 ```bash
 npm ci                     # verified
-npm test                   # verified: builds the SDK, then 84 SDK + 29 workspace + 13 template tests pass
+npm test                   # verified: builds the SDK, then 90 SDK + 29 workspace + 13 template tests pass
 npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
 npm pack -w sdk            # rcs-sdk-0.2.0.tgz (dist + package.json)
 npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)
@@ -126,7 +139,7 @@ npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here
 
 The package is published as `@rcs/sdk`. The repository's `schema/rcs-app.schema.json` is copied into the package at build time; studio's Go core reads the same file from the repository.
 
-**Version rule:** the template's `package.json` says `"@rcs/sdk": "*"`. The studio image build packs the template once (Task 15's Dockerfile runs it):
+**Version rule:** the template's `package.json` says `"@rcs/sdk": "*"`. The studio image build packs the template once (the root `Dockerfile`, §4.4, runs it):
 
 ```bash
 node scripts/pack-template.mjs --sdk-version 0.2.0 --registry "$NPM_REGISTRY" \
@@ -183,7 +196,44 @@ docker rm -f ws
 
 ### 4.3 Generated app images
 
-These are built in the cluster by an `ImageBuild` from each app repo's `Dockerfile`, which takes `BASE_IMAGE` and `NPM_REGISTRY` build args. Set them in the `ImageBuild` or the ClusterBuildStrategy so builds use your mirrors; how studio passes them is plan 3. The Dockerfile was verified locally: it builds a 265 MB image that runs as `node` and serves the API and the web app. That test used the SDK from a packed tarball in place of the registry.
+These are built in the cluster by an `ImageBuild` from each app repo's `Dockerfile`, which takes `BASE_IMAGE` and `NPM_REGISTRY` build args. Studio writes your mirrors into each new app's `Dockerfile` (the `ARG` defaults) and `.npmrc` when it creates the repository, from `template.options.baseImage` and `npmRegistry` (§8.4), because the ImageBuild API has no build-args field. Builds therefore use your mirrors with no ClusterBuildStrategy change; moving a mirror later means editing those two lines in each app. The Dockerfile was verified locally: it builds a 265 MB image that runs as `node` and serves the API and the web app. That test used the SDK from a packed tarball in place of the registry.
+
+### 4.4 Studio image
+
+```bash
+docker build \
+  --build-arg SDK_VERSION=0.2.0 \
+  --build-arg NPM_REGISTRY=https://npm.internal/ \
+  --build-arg GO_IMAGE=registry.internal/library/golang:1.27-alpine \
+  --build-arg NODE_IMAGE=registry.internal/library/node:24-alpine \
+  --build-arg RUNTIME_IMAGE=registry.internal/distroless/static:nonroot \
+  --build-arg GOPROXY=https://goproxy.internal \
+  -t registry.internal/rcs-studio/studio:<version> .
+docker push registry.internal/rcs-studio/studio:<version>
+```
+
+Stages:
+
+1. **`build`** compiles a static binary (`CGO_ENABLED=0`). Verified: the same `go build` outside Docker gives a statically linked binary.
+2. **`template`** runs `scripts/pack-template.mjs` (§4.1) into `/opt/studio/templates/ts-react-hono`. It needs `@rcs/sdk@SDK_VERSION` on the mirror. `--build-arg PACK_SKIP_LOCK=1` skips the lockfile for a local build only; studio refuses to start with that template unless you mount a packed one over it. Verified outside Docker, with `--skip-lock`.
+3. The **runtime** stage contains only the binary (`/usr/local/bin/studio`) and the template. It runs as user 65532 and listens on 8080. Studio runs no other program: git is go-git in the process, SQLite is pure Go.
+
+**Not verified here:** the `docker build` itself, because no Docker daemon was running in the session that wrote this section. The stage commands were run one by one as described. Verify it with the smoke test below on first build.
+
+**Smoke test:**
+
+```bash
+docker run --rm -d -p 18080:8080 --name studio \
+  -e STUDIO_GITLAB_TOKEN=x -e STUDIO_GIT_CLONE_TOKEN=x -e STUDIO_REGISTRY_PASSWORD=x \
+  -v "$PWD/config/studio.example.yaml:/etc/studio/studio.yaml:ro" \
+  -v /tmp/studio-data:/var/lib/studio \
+  registry.internal/rcs-studio/studio:<version>
+curl -s localhost:18080/healthz           # ok
+curl -s localhost:18080/api/v1/me         # 401 UNAUTHORIZED: a capp-backend token is required
+docker rm -f studio
+```
+
+The example config's store path is `/var/lib/studio/studio.db`. The mounted directory must be writable by UID 65532. Verified outside Docker: the binary with the example config, and with the chart's rendered config, answers `/healthz` 200 and shuts down on SIGTERM.
 
 ---
 
@@ -361,7 +411,7 @@ store:
   options: { path: /var/lib/studio/studio.db }
 ```
 
-The subsections below (8.2 onwards) describe each port's POC adapter. They are filled in as plan 3 adds them.
+The subsections below (8.2 to 8.9) describe each port's POC adapter; §8.10 installs studio with Helm.
 
 - **Login broker keys and JWKS:** added by plan 4. Generated apps read `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL` and `RCS_AUTH_LOGIN_URL` from it.
 - **Background functions:** added by plan 4 (access sync, idle workspace clean-up).
@@ -544,6 +594,88 @@ Refused at publish (`422`, nothing deployed): `spec.auth.enabled: false` (genera
 
 **`appAuth` / `broker`** has no options. It points apps at studio's own login broker under `publicURL` (plan 4). An app that is published before plan 4 is deployed starts, but its login redirects to a page studio does not serve yet.
 
+### 8.10 Installing studio with Helm
+
+The chart is in `deploy/helm/studio`. It renders `config` into the ConfigMap `studio.yaml`, so every key of §8.1 to §8.9 is set under `config:` in your values. `scripts/check-helm.sh` lints it and checks what it renders in both modes (verified with Helm 3.21).
+
+**1. The Secret** (studio never reads secrets from the config):
+
+```bash
+kubectl create namespace rcs-studio
+kubectl -n rcs-studio create secret generic studio-secrets \
+  --from-literal=STUDIO_GITLAB_TOKEN=<GitLab token: api scope, Owner of the root group (§7)> \
+  --from-literal=STUDIO_GIT_CLONE_TOKEN=<read_repository token for ImageBuild clones (§7)> \
+  --from-literal=STUDIO_REGISTRY_PASSWORD=<registry robot password (§7)> \
+  --from-literal=STUDIO_MODEL_API_KEY=<model endpoint key; omit the key if the endpoint has no auth>
+```
+
+**2. Values** (`my-values.yaml`, annotated):
+
+```yaml
+image:
+  repository: registry.internal/rcs-studio/studio   # §4.4
+  tag: "<version>"
+deployAs: Deployment            # or Capp (below). Always one replica (spec D12).
+existingSecret: studio-secrets
+persistence:                    # Deployment mode: SQLite on a ReadWriteOnce volume
+  enabled: true
+  size: 1Gi
+ingress:                        # Deployment mode; or expose the Service with a Route
+  enabled: true
+  className: nginx
+  host: studio.example.com
+  tlsSecret: studio-tls
+trustedCA:                      # a ConfigMap with your internal CA, if GitLab, capp-backend,
+  configMap: ""                 # the model endpoint or the ingress use one
+config:
+  publicURL: https://studio.example.com          # required; the URL users open
+  cappBackend: { url: https://capp-backend.example.com }
+  clusters:
+    - name: cluster-a                            # as capp-backend names it
+      appHostname: "{app}-{namespace}.apps.cluster-a.example.com"
+      workspaceHostname: "studio-ws-{app}-{namespace}.apps.cluster-a.example.com"
+  registry: { host: registry.internal, project: rcs-apps }
+  nfs: { server: nfs.internal, exportPath: /exports/rcs-apps, capacity: 1Gi }
+  cfunc: { pool: studio-node, flavor: node }
+  agent: { maxSteps: 60, maxCheckAttempts: 3, historyRounds: 10 }
+  model:
+    driver: openai
+    options: { baseURL: https://llm.internal/v1, model: <model name> }
+  git:
+    driver: gitlab
+    options: { url: https://gitlab.internal, rootGroup: rcs-apps, keepMembers: [studio-bot, cfunc-bot] }
+  credentials:
+    driver: shared
+    options:
+      registry: { host: registry.internal, username: studio-robot }
+      git: { username: studio-clone }
+  template:
+    driver: ts-react-hono
+    options:
+      dir: /opt/studio/templates/ts-react-hono   # inside the image; leave as is
+      npmRegistry: https://npm.internal/
+      baseImage: registry.internal/library/node:24-alpine
+  preview:
+    driver: workspace-capp
+    options: { image: registry.internal/rcs-studio/workspace:<version>, size: medium }
+```
+
+Every key not shown keeps the chart's default, which is the example config (`config/studio.example.yaml`).
+
+**3. Install:**
+
+```bash
+helm upgrade --install studio deploy/helm/studio -n rcs-studio -f my-values.yaml
+kubectl -n rcs-studio rollout status deploy/studio
+```
+
+What it creates:
+
+- in Deployment mode: a Deployment (one replica, `Recreate`, `terminationGracePeriodSeconds: 40`, read-only root filesystem, UID 65532), a Service on port 80, a PVC and an optional Ingress (its default annotations turn off buffering and raise the read timeout for the event stream);
+- in Capp mode (`deployAs: Capp`): a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by UID 65532, and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`.
+
+**Network egress from the studio pod:** capp-backend, GitLab (API and git over HTTPS), the model endpoint, and every `workspaceHostname` (studio calls the workspace agent through the ingress). Studio does not reach the registry or the npm mirror at runtime.
+
 ---
 
 ## 9. Verification after install
@@ -553,7 +685,47 @@ Refused at publish (`422`, nothing deployed): `spec.auth.enabled: false` (genera
 3. **Template against the mirror:** in a copy of `templates/ts-react-hono` with `@rcs/sdk` pinned, run `npm install --registry "$NPM_REGISTRY" && npm test && npm run build`. It should pass with no request leaving the mirror.
 4. **Polling interval:** run `kubectl get cappconfig capp-config -n container-app-operator-system -o jsonpath='{.spec.imageUpdate.pollInterval}'`. It should print `1m`.
 5. **capp-backend identity:** run `curl -H "Authorization: Bearer <token>" https://<backend>/api/v1/auth/whoami`. It should return your username and groups. 501 means the backend is in passthrough mode.
-6. End-to-end checks (create an app, publish it, open it): added by plans 3 and 4.
+6. **Studio:** `kubectl -n rcs-studio port-forward svc/studio 18080:80`, then `curl -s localhost:18080/readyz` should print `ok`, and `curl -s -H "Authorization: Bearer <token>" localhost:18080/api/v1/me` your username.
+7. **Namespace prerequisites:** `curl -s -H "Authorization: Bearer $T" $S/api/v1/clusters/<cluster>/namespaces/<ns>/prerequisites` should list `registry-secret`, `git-secret` and `cfunc-pool` as `ok`; `POST …/prerequisites/fix` creates the missing ones (§6).
+
+### 9.1 End-to-end procedure
+
+No cluster was available when this was written, so **every step below is to verify on first deployment**. `S` is studio's URL and `T` a capp-backend token. Plan 4's UI does the same through the browser.
+
+```bash
+A=$S/api/v1/clusters/<cluster>/namespaces/<ns>/apps
+# 1. Create an app: a GitLab project rcs-apps/<cluster>/<ns>/todo with main and studio/draft.
+curl -s -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' -d '{"name":"todo"}' $A        # 201 {app, warnings: []}
+# 2. Start a session: the workspace Capp studio-ws-todo becomes Ready and gets the tree.
+SID=$(curl -s -X POST -H "Authorization: Bearer $T" $A/todo/sessions | sed 's/.*"id":"\([^"]*\)".*/\1/')          # 201
+# 3. Follow the events in a second terminal.
+curl -sN -H "Authorization: Bearer $T" $S/api/v1/sessions/$SID/events
+# 4. Ask for a change.
+curl -s -X POST -H "Authorization: Bearer $T" -H 'Content-Type: application/json' \
+  -d '{"text":"add a Ticket entity with a list page"}' $S/api/v1/sessions/$SID/messages                                # 202 {"round":1}
+```
+
+Expected while the round runs: `tool.call`, `file.streaming`, `file.written`, then `check.started`/`check.finished` for typecheck, test and build, and finally `round.committed {sha}`. The GitLab project's `studio/draft` has a commit `studio: add a Ticket entity…` authored by you. Keep the session alive with `POST $S/api/v1/sessions/$SID/heartbeat` at least every minute.
+
+```bash
+# 5. Preview: open the link in a browser within 60 s; edit a file through another message and watch it hot-reload.
+curl -s -X POST -H "Authorization: Bearer $T" $S/api/v1/sessions/$SID/preview-link                                  # {"url": "https://studio-ws-todo-<ns>…/_rcs/preview-login?…"}
+# 6. Publish, then poll until live (a build takes minutes; the Capp picks the image up within pollInterval, §5.1).
+P=$(curl -s -X POST -H "Authorization: Bearer $T" $A/todo/publish | sed 's/.*"id":"\([^"]*\)".*/\1/')                # 202, phase building
+watch -n 10 "curl -s -H 'Authorization: Bearer $T' $A/todo/publishes/$P"                                               # building → deploying → live
+# 7. Open https://todo-<ns>.<apps domain>: it redirects to studio's login broker (plan 4).
+# 8. End the session: the workspace Capp and its Secret are deleted.
+curl -s -X DELETE -H "Authorization: Bearer $T" $S/api/v1/sessions/$SID                                               # 204
+```
+
+Then in the namespace: `kubectl get imagebuild todo` (`Succeeded`), `kubectl get capp todo` (`Ready`), `kubectl get secret studio-rt-todo`.
+
+### 9.2 Fission checks left from the app side
+
+Plan 2 wrote the function runtime against Fission's documented behaviour. Two points need a real Fission to confirm (**to verify on first deployment**), with an app that has an HTTP function `hook` (`POST /hook`) published:
+
+1. **Does the router strip the function's route prefix from `request.path`?** The SDK expects `req.path` to be the trigger's own path (`/hook`), without cfunc's `/<namespace>/<function>` prefix. Have the function return `{ body: { path: req.path } }`, publish, and call it through the Fission router: `curl -s -X POST http://<router>/<ns>/todo-hook/hook`. Expected: `{"path":"/hook"}`. If it shows the prefix, the SDK must strip it (one line in `sdk/src/functions.ts`).
+2. **Does the router drop `X-Fission-Timer-Name` from outside HTTP calls?** Call the same URL with `-H 'X-Fission-Timer-Name: fake'` and return `req.trigger`. If it answers `cron`, outside callers can make a request look like the scheduler's. The SDK already documents that `trigger` must never be used for access decisions, so this is informational; record the answer in this section.
 
 ---
 
@@ -579,3 +751,17 @@ Refused at publish (`422`, nothing deployed): `spec.auth.enabled: false` (genera
 | preview shows "The preview is starting" | Vite is not up yet, or the dev process crashed | check the workspace logs (`/_ws/logs`); studio restarts the dev process with `/_ws/restart` |
 | tree upload answers 400 | the archive has a symlink, hard link, absolute path or `..` entry, or is not a tar.gz | upload regular files and directories only |
 | `whoami` answers 501 | capp-backend runs `auth.mode: passthrough` | use `openshift` or `ldap` (§5.2) |
+| `POST …/apps` answers 400 `INVALID_NAME` | the name is not 1–40 lowercase letters, digits and dashes, starts with `studio-`, or makes a hostname label longer than 63 | choose a shorter name; check `appHostname`/`workspaceHostname` (§8.9) |
+| `POST …/apps` answers 409 `NOT_AN_APP` | a GitLab project with that path exists and its `main` has no valid `rcs-app.yaml` | use another name, or remove the project |
+| `POST …/sessions` answers 409 `LOCKED` | another user's session holds the app | wait until `expiresAt`; the lease frees 2 minutes after their last heartbeat |
+| round ends `auth_expired` | the user's capp-backend token expired during the round | log in again and send the message again; edits are kept |
+| round ends `workspace_error` | the workspace did not answer: not Ready (quota, image pull), or studio cannot reach `workspaceHostname` | `kubectl describe capp studio-ws-<app>`; check studio's egress and CA trust (§8.6, §8.10) |
+| round ends `model_error` | the model endpoint failed, refused tool calls, or the stream broke | studio's log has the endpoint's answer; check §8.5 |
+| round ends `checks_failed` / `step_limit` | the model could not make the checks pass, or kept going | `round.failed` lists the failing check's output; rephrase the request, or raise `agent.maxSteps` (§8.7) |
+| event stream stops every 60 s or so | a proxy closes idle or buffered responses | ingress annotations of §8.8; the UI reconnects with `Last-Event-ID` |
+| publish answers 412 `PREREQUISITES_MISSING` | `studio-registry`, `studio-git` or the cfunc pool is missing in the namespace | `POST …/prerequisites/fix` (§6) |
+| publish answers 409 `MAIN_CONFLICT` | `main` was changed outside studio in a way that conflicts with the draft | start a session (it merges `main` into the draft) and let the agent resolve it |
+| publish answers 422 `INVALID_APP` | `spec.auth.enabled: false`, or `spec.service.env` sets `RCS_*` or `PORT` | fix `rcs-app.yaml` in a session and publish again |
+| publish stays `building` | the ImageBuild has not observed this revision yet, or the BuildRun is queued | `kubectl get imagebuild <app> -o yaml` (`revision`, conditions) |
+| studio pod fails to start with `template … is not packed` | the image was built with `PACK_SKIP_LOCK=1`, or the template folder was replaced | rebuild the image with the SDK on the mirror (§4.4) |
+| studio pod fails with a `store:` or `database is locked` error in Capp mode | the NFS export is not writable by UID 65532, or `journalMode` is `wal` | fix the export permissions; the chart forces `delete` in Capp mode |
