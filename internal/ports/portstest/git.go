@@ -187,11 +187,14 @@ type AccessSync struct {
 	Report ports.SyncReport
 	Err    error
 	Calls  []ports.RepoRef
+	// Callers is the caller of each Sync.
+	Callers []ports.Caller
 }
 
 func (a *AccessSync) Sync(ctx context.Context, c ports.Caller, ref ports.RepoRef) (ports.SyncReport, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.Calls = append(a.Calls, ref)
+	a.Callers = append(a.Callers, c)
 	return a.Report, a.Err
 }

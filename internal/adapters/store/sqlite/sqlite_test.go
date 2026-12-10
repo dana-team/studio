@@ -249,3 +249,68 @@ func TestInstanceClaim(t *testing.T) {
 		t.Fatalf("claim after release: previous %q", prev)
 	}
 }
+
+func TestStaleSessionsAndUnfinished(t *testing.T) {
+	s, _ := open(t)
+	for _, a := range []string{"c/n/a", "c/m/b"} {
+		if err := s.CreateApp(ctx, ports.App{ID: a, Cluster: "c", Namespace: a[2:3], Name: a[4:], CreatedAt: t0}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sessions := []ports.Session{
+		{ID: "old-active", AppID: "c/n/a", Owner: "alice", Status: ports.SessionActive, LastSeen: t0},
+		{ID: "old-starting", AppID: "c/n/a", Owner: "alice", Status: ports.SessionStarting, LastSeen: t0.Add(500 * time.Millisecond)},
+		{ID: "old-ended", AppID: "c/n/a", Owner: "alice", Status: ports.SessionEnded, LastSeen: t0},
+		{ID: "fresh", AppID: "c/m/b", Owner: "bob", Status: ports.SessionActive, LastSeen: t0.Add(20 * time.Minute)},
+	}
+	for _, x := range sessions {
+		x.CreatedAt = t0
+		if err := s.CreateSession(ctx, x); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale, err := s.StaleSessions(ctx, t0.Add(10*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, x := range stale {
+		ids = append(ids, x.ID)
+	}
+	slices.Sort(ids)
+	if !slices.Equal(ids, []string{"old-active", "old-starting"}) {
+		t.Fatalf("stale %v", ids)
+	}
+	// The cutoff is exact even where RFC 3339 text would sort wrongly
+	// (".5Z" sorts before "Z").
+	if stale, _ := s.StaleSessions(ctx, t0.Add(time.Second)); len(stale) != 2 {
+		t.Fatalf("cutoff t0+1s: %d", len(stale))
+	}
+	if stale, _ := s.StaleSessions(ctx, t0.Add(400*time.Millisecond)); len(stale) != 1 || stale[0].ID != "old-active" {
+		t.Fatalf("cutoff t0+400ms: %+v", stale)
+	}
+
+	apps, err := s.AllApps(ctx)
+	if err != nil || len(apps) != 2 {
+		t.Fatalf("all apps %d %v", len(apps), err)
+	}
+
+	for i, phase := range []string{ports.PublishBuilding, ports.PublishDeploying, ports.PublishLive, ports.PublishFailed, ports.PublishSuperseded} {
+		p := ports.Publish{ID: phase, AppID: "c/n/a", Kind: "publish", Phase: phase, StartedAt: t0.Add(time.Duration(i) * time.Second), UpdatedAt: t0}
+		if err := s.CreatePublish(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unfinished, err := s.UnfinishedPublishes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var phases []string
+	for _, p := range unfinished {
+		phases = append(phases, p.Phase)
+	}
+	slices.Sort(phases)
+	if !slices.Equal(phases, []string{ports.PublishBuilding, ports.PublishDeploying}) {
+		t.Fatalf("unfinished %v", phases)
+	}
+}

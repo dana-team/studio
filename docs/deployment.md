@@ -386,6 +386,8 @@ The user who runs the fix needs, in capp-backend: create Secrets and cfunc pools
 | GitLab token (cfunc) | read on every `rcs-apps` repo | cfunc clones function code | capp-backend `secret.cfuncGitToken` |
 | Model API key | the coding model | the studio agent | studio env `STUDIO_MODEL_API_KEY` |
 | Login broker signing key | Ed25519 private key (PKCS#8 PEM) | signs the login tokens of generated apps (§8.12) | studio env `STUDIO_APP_AUTH_KEY`; make one with `openssl genpkey -algorithm ed25519`. Rotating it logs every app user out once. |
+| Jobs token | shared secret between the jobs' scheduler and studio | authenticates `POST /internal/jobs/:name` (§8.13) | studio env `STUDIO_JOBS_TOKEN`, the same value in the scheduler's Secret `studio-jobs-token`; make one with `openssl rand -hex 32` |
+| Studio service credential | the jobs' verbs only (§8.13) | the background jobs, and nothing else: no interactive route uses it | studio env `STUDIO_SERVICE_TOKEN` (a ServiceAccount token), or `jobs.serviceUser` plus `STUDIO_SERVICE_PASSWORD` (an LDAP service user) |
 
 > **Risk (accepted for the POC):** studio's `shared` CredentialProvider copies **one** registry robot and **one** GitLab credential into every namespace that uses studio. Anyone who can create an ImageBuild or read Secrets in one of those namespaces can therefore push over another team's image, or clone another namespace's repository through a build.
 >
@@ -542,7 +544,7 @@ What studio creates, per app:
 
 **DNS and TLS:** `clusters[].workspaceHostname` (it must contain `{app}` and `{namespace}`, e.g. `studio-ws-{app}-{namespace}.apps.cluster-a.example.com`) must resolve to the cluster's ingress and be covered by a certificate the Capp operator can issue (wildcard DNS and cert-manager, as for any Capp with `tlsEnabled`). The user's browser loads the preview from it inside studio's page, and **studio's own pod calls `https://<workspaceHostname>/_ws/*`**, so studio needs egress to the ingress and must trust its CA.
 
-**Quota:** every active session holds one `size` pod (plus Knative's queue-proxy) in the app's namespace until the session ends. A quota error from capp-backend is shown to the user unchanged.
+**Quota:** every active session holds one `size` pod (plus Knative's queue-proxy) in the app's namespace until the session ends, or until the `workspace-cleanup` job ends it after `jobs.idleTimeout` without a heartbeat (§8.13). A quota error from capp-backend is shown to the user unchanged.
 
 **Readiness:** studio polls `GET /_ws/files` every 2 s; after `readyTimeout` it reports the Capp's `Ready` condition message (e.g. an image pull error).
 
@@ -575,7 +577,7 @@ These have no options; they decide how studio must be exposed and run.
 
   A dropped stream resumes from `Last-Event-ID`, so a timeout costs a reconnect, not events.
 - **Restarts:** on SIGTERM studio closes event streams, lets other requests in flight finish, cancels running rounds (they end `cancelled`, with their edits kept) and exits within 30 s. Knative gives the pod its revision timeout (600 s) to stop, which covers that. A workspace is not deleted on restart, and its session continues after it.
-- **Workspaces of abandoned sessions:** a session whose tab was closed keeps its workspace until its owner ends it, or another user takes the app over and ends it. Studio cannot delete it on its own: that needs the user's token. To free their quota, delete abandoned ones by hand with `kubectl delete capp studio-ws-<app> -n <namespace>`. Studio recreates the workspace when the app is opened again.
+- **Workspaces of abandoned sessions:** a session whose tab was closed keeps its workspace until its owner ends it, another user takes the app over, or the `workspace-cleanup` job (§8.13) ends it once it has had no heartbeat for `jobs.idleTimeout` (default 15 minutes) and its lease has expired. Without the jobs, delete abandoned workspaces by hand with `kubectl delete capp studio-ws-<app> -n <namespace>`. Studio recreates the workspace when the app is opened again.
 
 ### 8.9 Publishing: image (`builder`, driver `imagebuild`), app (`runtime`, driver `capp`), login (`appAuth`, driver `broker`)
 
@@ -732,6 +734,35 @@ Generated apps log their users in through studio (spec D11). Nothing is configur
 - Rotating the key logs every app user out once.
 
 **Audit:** studio logs `app login` with the app and the user, never the token.
+
+### 8.13 Background jobs (`jobs`)
+
+Some work needs no user present. Studio runs it as three jobs, each triggered from outside through `POST /internal/jobs/<name>` (the scheduler, a cron cfunc function, is installed with the chart). The endpoint is outside `/api/v1` and exists only when `STUDIO_JOBS_TOKEN` is set. It answers 401 without `Authorization: Bearer <STUDIO_JOBS_TOKEN>` (compared in constant time), 404 for an unknown job, 409 while the same job is still running, and 200 with a report `{job, done, skipped, failed, errors}`. A run is capped at 4 minutes.
+
+| Job | What it does |
+|---|---|
+| `workspace-cleanup` | ends each session that has had no heartbeat for `jobs.idleTimeout` (default `15m`, at least `2m`) **and** whose lease has expired: stops its round, deletes its workspace Capp and Secret, marks it ended (`session.ended`, reason `expired`) and frees the app. A session whose app another session has taken over is ended without touching the workspace, which belongs to the new session. A workspace that cannot be deleted is left for the next run. |
+| `access-sync` | syncs every app's GitLab project members with its namespace (§8.3), as the periodic sync of spec D10. |
+| `publish-tracking` | advances every publish still `building` or `deploying`, so a publish nobody watches still ends `live` or `failed`. |
+
+**Studio's service credential.** The jobs act as studio itself, never as a user. That identity is used by the job runner (`internal/jobs`) and by nothing else: no `/api/v1` route can reach it, and the jobs token is not a capp-backend token (`/api/v1/me` with it answers 401). Give it one of:
+
+- **`STUDIO_SERVICE_TOKEN`:** a long-lived token capp-backend accepts, such as a ServiceAccount token in `openshift` mode. Studio resolves its identity through `whoami` once.
+- **`jobs.serviceUser` + `STUDIO_SERVICE_PASSWORD`:** an LDAP service user, logged in through capp-backend's login and logged in again a minute before its token expires.
+
+With `STUDIO_JOBS_TOKEN` set and neither credential, studio refuses to start.
+
+**What the credential may do** (grant exactly this):
+- Kubernetes authorization mode (capp-backend forwards the identity): get, list and delete on Capps; delete on Secrets; get on ImageBuilds; get on namespaces and RoleBindings, in every namespace that has apps.
+- capp-backend's policy mode: a policy subject with only those verbs.
+
+```yaml
+jobs:
+  idleTimeout: 15m      # default 15m; at least 2m (a session's lease)
+  serviceUser: ""       # only for an LDAP service user
+```
+
+All of this is **to verify on first deployment**: no cluster was available when it was written.
 
 ## 9. Verification after install
 

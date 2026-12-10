@@ -471,6 +471,60 @@ func (s *Service) EndSession(ctx context.Context, c ports.Caller, id string) err
 	return nil
 }
 
+// ExpireSession ends a session abandoned without a heartbeat (the
+// workspace-cleanup job), as the service caller svc. It reports whether it
+// ended the session.
+//
+// Workspaces are one per app, so it first takes the app's lease under its
+// own holder: a session whose lease is still live is left alone, and a
+// session that lost the app to another session is ended without touching
+// the workspace, which is the other session's now.
+func (s *Service) ExpireSession(ctx context.Context, svc ports.Caller, x ports.Session, now time.Time) (bool, error) {
+	sess, err := s.d.Store.GetSession(ctx, x.ID)
+	if err != nil {
+		return false, err
+	}
+	if sess.Status != ports.SessionStarting && sess.Status != ports.SessionActive {
+		return false, nil
+	}
+	holder := "studio-expire-" + sess.ID
+	lock, held, err := s.d.Store.AcquireLock(ctx, sess.AppID, holder, "studio", endWait+time.Minute, now)
+	if err != nil {
+		return false, err
+	}
+	if !held && lock.SessionID == sess.ID {
+		return false, nil // its lease is live
+	}
+	data := map[string]any{"reason": "expired"}
+	if held {
+		defer func() {
+			if err := s.d.Store.ReleaseLock(context.WithoutCancel(ctx), sess.AppID, holder); err != nil {
+				s.d.Log.Error("releasing an expired session's app", "session", sess.ID, "error", err)
+			}
+		}()
+		app, err := s.d.Store.GetApp(ctx, sess.AppID)
+		if err != nil {
+			return false, err
+		}
+		s.stopSession(sess.ID)
+		if err := s.d.Preview.Destroy(ctx, svc, app.Ref()); err != nil {
+			// Left as it is, so the next run tries again.
+			return false, fmt.Errorf("deleting the workspace of %s: %w", app.ID, err)
+		}
+	} else {
+		s.stopSession(sess.ID)
+	}
+	sess.Status = ports.SessionEnded
+	if err := s.d.Store.UpdateSession(ctx, sess); err != nil {
+		if errors.Is(err, ports.ErrSessionEnded) {
+			return false, nil // ended meanwhile
+		}
+		return false, err
+	}
+	s.emit(sess.ID, "session.ended", data, true)
+	return true, nil
+}
+
 func (s *Service) workspace(sess ports.Session, app ports.App) ports.Workspace {
 	return ports.Workspace{Ref: app.Ref(), URL: sess.WorkspaceURL, Token: sess.WorkspaceToken}
 }

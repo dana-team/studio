@@ -15,6 +15,8 @@ type Preview struct {
 	Agents    map[string]*Agent
 	Ensures   int
 	Destroyed []ports.RepoRef
+	// DestroyedBy is the caller of each Destroy.
+	DestroyedBy []ports.Caller
 	// EnsureErr, when set, decides Ensure's error for each call.
 	EnsureErr func(n int, c ports.Caller) error
 }
@@ -45,6 +47,7 @@ func (p *Preview) Destroy(ctx context.Context, c ports.Caller, ref ports.RepoRef
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.Destroyed = append(p.Destroyed, ref)
+	p.DestroyedBy = append(p.DestroyedBy, c)
 	delete(p.Agents, ref.ID())
 	return nil
 }

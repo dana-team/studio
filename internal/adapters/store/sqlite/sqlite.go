@@ -149,7 +149,15 @@ func (s *Store) GetApp(ctx context.Context, id string) (ports.App, error) {
 }
 
 func (s *Store) ListApps(ctx context.Context, cluster, namespace string) ([]ports.App, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+appCols+` FROM apps WHERE cluster = ? AND namespace = ? ORDER BY name`, cluster, namespace)
+	return s.apps(ctx, `SELECT `+appCols+` FROM apps WHERE cluster = ? AND namespace = ? ORDER BY name`, cluster, namespace)
+}
+
+func (s *Store) AllApps(ctx context.Context) ([]ports.App, error) {
+	return s.apps(ctx, `SELECT `+appCols+` FROM apps ORDER BY id`)
+}
+
+func (s *Store) apps(ctx context.Context, query string, args ...any) ([]ports.App, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -202,7 +210,7 @@ func (s *Store) CreateSession(ctx context.Context, x ports.Session) error {
 
 const sessionCols = `id, app_id, owner, status, workspace_url, workspace_token, draft_head, created_at, last_seen`
 
-func scanSession(row *sql.Row) (ports.Session, error) {
+func scanSession(row interface{ Scan(...any) error }) (ports.Session, error) {
 	var x ports.Session
 	var created, seen string
 	if err := row.Scan(&x.ID, &x.AppID, &x.Owner, &x.Status, &x.WorkspaceURL, &x.WorkspaceToken, &x.DraftHead, &created, &seen); err != nil {
@@ -234,6 +242,28 @@ func (s *Store) UpdateSession(ctx context.Context, x ports.Session) error {
 func (s *Store) ActiveSessionFor(ctx context.Context, appID string) (ports.Session, error) {
 	return scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions
 		WHERE app_id = ? AND status IN (?, ?) ORDER BY created_at DESC LIMIT 1`, appID, ports.SessionStarting, ports.SessionActive))
+}
+
+// StaleSessions compares LastSeen in Go: RFC 3339 text with trimmed
+// fractions does not sort as time does.
+func (s *Store) StaleSessions(ctx context.Context, lastSeenBefore time.Time) ([]ports.Session, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE status IN (?, ?) ORDER BY created_at`,
+		ports.SessionStarting, ports.SessionActive)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ports.Session
+	for rows.Next() {
+		x, err := scanSession(rows)
+		if err != nil {
+			return nil, err
+		}
+		if x.LastSeen.Before(lastSeenBefore) {
+			out = append(out, x)
+		}
+	}
+	return out, rows.Err()
 }
 
 func (s *Store) AcquireLock(ctx context.Context, appID, sessionID, owner string, ttl time.Duration, now time.Time) (ports.Lock, bool, error) {
@@ -473,7 +503,16 @@ func (s *Store) GetPublish(ctx context.Context, id string) (ports.Publish, error
 }
 
 func (s *Store) ListPublishes(ctx context.Context, appID string) ([]ports.Publish, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+publishCols+` FROM publishes WHERE app_id = ? ORDER BY started_at DESC, rowid DESC`, appID)
+	return s.publishes(ctx, `SELECT `+publishCols+` FROM publishes WHERE app_id = ? ORDER BY started_at DESC, rowid DESC`, appID)
+}
+
+func (s *Store) UnfinishedPublishes(ctx context.Context) ([]ports.Publish, error) {
+	return s.publishes(ctx, `SELECT `+publishCols+` FROM publishes WHERE phase IN (?, ?) ORDER BY app_id, rowid`,
+		ports.PublishBuilding, ports.PublishDeploying)
+}
+
+func (s *Store) publishes(ctx context.Context, query string, args ...any) ([]ports.Publish, error) {
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

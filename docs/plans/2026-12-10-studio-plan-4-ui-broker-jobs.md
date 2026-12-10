@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–7 done.** The chart is Capp-only (user decision 2026-12-10). **Resume at Task 8** (Background jobs in studio (service credential, three jobs, job endpoint)). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–8 done.** The chart is Capp-only (user decision 2026-12-10). **Next:** the web UI mock backend (added by the user, ledgered), then **Task 9** (the jobs as a cron cfunc function). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -277,7 +277,7 @@
 - [x] **Step 4: Verify:** all four suites. Expected: PASS.
 - [x] **Step 5: Commit:** `feat(deploy): studio image serves the web UI`
 
-### Task 8: Background jobs in studio (service credential, three jobs, job endpoint)
+### Task 8: Background jobs in studio (service credential, three jobs, job endpoint) ✅
 
 **Files:**
 - Create: `internal/jobs/credential.go`, `internal/jobs/jobs.go`, `internal/jobs/jobs_test.go`, `internal/api/jobs.go`, `internal/api/jobs_test.go`
@@ -306,7 +306,7 @@
   - Answers: 401 without `Authorization: Bearer <STUDIO_JOBS_TOKEN>` (compared with `subtle.ConstantTimeCompare`); 404 for an unknown job; 409 while the same job runs; 200 with the `Report`.
   - Each run is capped at 4 minutes.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `TestWorkspaceCleanup_ExpiresOnlyStale`: three sessions.
     - Last heartbeat 20 min ago, lease expired: destroyed as the service caller, then `ended`, `session.ended` reason `expired`, lock free.
     - Last heartbeat 20 min ago, lease held by a newer heartbeat: untouched.
@@ -320,9 +320,9 @@
     - the route is absent when `STUDIO_JOBS_TOKEN` is empty;
     - `GET /api/v1/me` with the jobs token → 401 (the token is not a capp-backend token).
   - Store: `TestStaleSessionsAndUnfinished`.
-- [ ] **Step 2: Run them:** `go test ./internal/jobs/ ./internal/api/ ./internal/adapters/store/... -run 'Cleanup|AccessSync_Every|PublishTracking|PasswordLogin_Relogs|JobsEndpoint|StaleSessions'`. Expected: FAIL.
-- [ ] **Step 3: Implement** and wire in `main.go`.
-- [ ] **Step 4: Guide §8.13 "Background jobs"** covers:
+- [x] **Step 2: Run them:** `go test ./internal/jobs/ ./internal/api/ ./internal/adapters/store/... -run 'Cleanup|AccessSync_Every|PublishTracking|PasswordLogin_Relogs|JobsEndpoint|StaleSessions'`. Expected: FAIL.
+- [x] **Step 3: Implement** and wire in `main.go`.
+- [x] **Step 4: Guide §8.13 "Background jobs"** covers:
   - the jobs and what each does;
   - the service credential: a ServiceAccount token in openshift mode, or an LDAP service user and password;
   - the RBAC it needs:
@@ -331,8 +331,8 @@
   - that the interactive API never uses it.
 
   Also fix §8.6 and §8.8: abandoned workspaces are now deleted after `idleTimeout`.
-- [ ] **Step 5: Verify:** `make test-go vet fmt-check`. Expected: PASS.
-- [ ] **Step 6: Commit:** `feat(jobs): workspace cleanup, access sync and publish tracking with studio's service credential`
+- [x] **Step 5: Verify:** `make test-go vet fmt-check`. Expected: PASS.
+- [x] **Step 6: Commit:** `feat(jobs): workspace cleanup, access sync and publish tracking with studio's service credential`
 
 ### Task 9: The jobs as a cron cfunc function (chart)
 

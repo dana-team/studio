@@ -57,6 +57,15 @@ type Config struct {
 		ExportPath string `yaml:"exportPath"`
 		Capacity   string `yaml:"capacity"`
 	} `yaml:"nfs"`
+	// Jobs are the background jobs (internal/jobs). They run only when
+	// STUDIO_JOBS_TOKEN is set, with STUDIO_SERVICE_TOKEN or ServiceUser plus
+	// STUDIO_SERVICE_PASSWORD as studio's own capp-backend credential.
+	Jobs struct {
+		// IdleTimeout: a session with no heartbeat for this long is ended
+		// and its workspace deleted, once its lease has expired.
+		IdleTimeout time.Duration `yaml:"idleTimeout"`
+		ServiceUser string        `yaml:"serviceUser"`
+	} `yaml:"jobs"`
 	Agent struct {
 		MaxSteps         int `yaml:"maxSteps"`
 		MaxCheckAttempts int `yaml:"maxCheckAttempts"`
@@ -138,6 +147,9 @@ func (c *Config) defaults() {
 	if c.CappBackend.Timeout == 0 {
 		c.CappBackend.Timeout = 30 * time.Second
 	}
+	if c.Jobs.IdleTimeout == 0 {
+		c.Jobs.IdleTimeout = 15 * time.Minute
+	}
 	setInt(&c.Agent.MaxSteps, 60)
 	setInt(&c.Agent.MaxCheckAttempts, 3)
 	setInt(&c.Agent.HistoryRounds, 10)
@@ -153,6 +165,9 @@ func (c *Config) validate() error {
 	}
 	if len(c.Clusters) == 0 {
 		errs = append(errs, errors.New("clusters: at least one cluster is required"))
+	}
+	if c.Jobs.IdleTimeout < 2*time.Minute {
+		errs = append(errs, errors.New("jobs.idleTimeout must be at least 2m, a session's lease"))
 	}
 	for i, cl := range c.Clusters {
 		if cl.Name == "" {

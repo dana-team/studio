@@ -19,6 +19,7 @@ import (
 	"github.com/dana-team/studio/internal/cappbackend"
 	"github.com/dana-team/studio/internal/config"
 	"github.com/dana-team/studio/internal/instance"
+	"github.com/dana-team/studio/internal/jobs"
 	"github.com/dana-team/studio/internal/ports"
 	"github.com/dana-team/studio/internal/prereq"
 	"github.com/dana-team/studio/internal/registry"
@@ -89,6 +90,10 @@ func run(path string, log *slog.Logger) error {
 		return err
 	}
 	prereqs := prereq.New(deps.Backend, creds, cfg)
+	jobsToken, serviceCred, err := jobs.FromEnv(cfg, deps.Backend)
+	if err != nil {
+		return err
+	}
 	// This process now owns the Store; one that held it (a Knative revision
 	// still draining, or a crash) gets time to stop its rounds.
 	inst, err := instance.Claim(context.Background(), store)
@@ -113,6 +118,14 @@ func run(path string, log *slog.Logger) error {
 	api.RegisterLogin(srv)
 	if lb, ok := appAuth.(ports.LoginBroker); ok {
 		api.RegisterAppLogin(srv, sessions, lb)
+	}
+	if jobsToken != "" {
+		// The service credential reaches only the job runner (spec D14).
+		api.RegisterJobs(srv, jobsToken, &jobs.Runner{
+			Sessions: sessions, Store: store, Access: access, Credential: serviceCred, IdleTimeout: cfg.Jobs.IdleTimeout,
+		})
+	} else {
+		log.Info("background jobs off: STUDIO_JOBS_TOKEN is not set")
 	}
 	api.RegisterWeb(srv, cfg.Web.Dir)
 	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second}

@@ -1,6 +1,8 @@
 # RCS Studio configuration. Secrets are never set here: studio reads them from
 # environment variables (STUDIO_MODEL_API_KEY, STUDIO_GITLAB_TOKEN,
-# STUDIO_REGISTRY_PASSWORD, STUDIO_GIT_CLONE_TOKEN). See docs/deployment.md §8.
+# STUDIO_REGISTRY_PASSWORD, STUDIO_GIT_CLONE_TOKEN, STUDIO_APP_AUTH_KEY, and for
+# the jobs STUDIO_JOBS_TOKEN, STUDIO_SERVICE_TOKEN or STUDIO_SERVICE_PASSWORD).
+# See docs/deployment.md §8.
 
 listen: ":8080"                          # default :8080
 web:
@@ -36,6 +38,13 @@ agent:
   maxSteps: 60                           # tool calls per round
   maxCheckAttempts: 3                    # finish attempts per round
   historyRounds: 10                      # earlier rounds sent to the model
+
+# Background jobs (docs/deployment.md §8.13). Off unless STUDIO_JOBS_TOKEN is
+# set; then studio's own credential is STUDIO_SERVICE_TOKEN, or serviceUser
+# with STUDIO_SERVICE_PASSWORD.
+jobs:
+  idleTimeout: 15m                       # default 15m; abandoned sessions end after this
+  serviceUser: ""                        # an LDAP service user, when not using STUDIO_SERVICE_TOKEN
 
 # Ports: each names an adapter (driver) and its options.
 store:

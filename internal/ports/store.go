@@ -120,12 +120,16 @@ type Store interface {
 	CreateApp(ctx context.Context, a App) error
 	GetApp(ctx context.Context, id string) (App, error)
 	ListApps(ctx context.Context, cluster, namespace string) ([]App, error)
+	// AllApps lists every app, for the background jobs.
+	AllApps(ctx context.Context) ([]App, error)
 	SetAppFunctions(ctx context.Context, id string, functions []string) error
 
 	CreateSession(ctx context.Context, s Session) error
 	GetSession(ctx context.Context, id string) (Session, error)
 	UpdateSession(ctx context.Context, s Session) error
 	ActiveSessionFor(ctx context.Context, appID string) (Session, error)
+	// StaleSessions lists starting or active sessions last seen before then.
+	StaleSessions(ctx context.Context, lastSeenBefore time.Time) ([]Session, error)
 
 	// AcquireLock takes or renews the app's lease. It returns true when this
 	// session holds it, else false and the current holder.
@@ -148,6 +152,8 @@ type Store interface {
 	UpdatePublish(ctx context.Context, p Publish) error
 	GetPublish(ctx context.Context, id string) (Publish, error)
 	ListPublishes(ctx context.Context, appID string) ([]Publish, error)
+	// UnfinishedPublishes lists publishes still building or deploying.
+	UnfinishedPublishes(ctx context.Context) ([]Publish, error)
 
 	// ClaimInstance, ReleaseInstance and InstanceHolder record which studio
 	// process owns the Store (internal/instance).
