@@ -1,14 +1,19 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import type { ReactNode } from "react";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { getToken, loginPath } from "./api/auth";
 import { AppLoginPage } from "./pages/AppLoginPage";
+import { AppPage } from "./pages/AppPage";
+import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
 
-function Home() {
-  if (!getToken()) return <Navigate to={loginPath("/")} replace />;
-  return <main className="p-8 text-sm text-neutral-600">Studio</main>;
+/** Pages that need a token send the user to log in first, and back after. */
+function RequireLogin({ children }: { children: ReactNode }) {
+  const loc = useLocation();
+  if (!getToken()) return <Navigate to={loginPath(loc.pathname + loc.search)} replace />;
+  return children;
 }
 
 export function App() {
@@ -18,7 +23,10 @@ export function App() {
         <Routes>
           <Route path="/login" element={<LoginPage />} />
           <Route path="/app-login" element={<AppLoginPage />} />
-          <Route path="*" element={<Home />} />
+          <Route path="/" element={<RequireLogin><HomePage /></RequireLogin>} />
+          <Route path="/c/:cluster/ns/:namespace?" element={<RequireLogin><HomePage /></RequireLogin>} />
+          <Route path="/c/:cluster/ns/:namespace/apps/:app" element={<RequireLogin><AppPage /></RequireLogin>} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
     </QueryClientProvider>

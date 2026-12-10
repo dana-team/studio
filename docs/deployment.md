@@ -131,7 +131,7 @@ All commands run from the studio repository root.
 
 ```bash
 npm ci                     # verified
-npm test                   # verified: builds the SDK, then 100 SDK + 29 workspace + 24 web UI + 15 template tests pass
+npm test                   # verified: builds the SDK, then 100 SDK + 29 workspace + 39 web UI + 15 template tests pass
 npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
 npm pack -w sdk            # rcs-sdk-0.3.0.tgz (dist + package.json)
 npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)

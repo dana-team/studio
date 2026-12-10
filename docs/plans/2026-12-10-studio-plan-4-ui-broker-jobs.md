@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–4 done.** **Resume at Task 5** (web UI: namespaces, apps, prerequisites, publishing). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–5 done.** **Resume at Task 6** (Web UI: the editor (chat, files, live preview)). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -203,7 +203,7 @@
 - [x] **Step 4: Verify:** `npm test && npm run typecheck && npm run build -w web`. Expected: PASS, and `web/dist/index.html` exists.
 - [x] **Step 5: Commit:** `feat(web): UI foundation, API client, event stream, login pages`
 
-### Task 5: Web UI: namespaces, apps, prerequisites, publishing
+### Task 5: Web UI: namespaces, apps, prerequisites, publishing ✅
 
 **Files:**
 - Create: `web/src/pages/HomePage.tsx` (route `/`, `/c/:cluster/ns/:namespace`), `web/src/pages/AppPage.tsx` (`/c/:cluster/ns/:namespace/apps/:app`), `web/src/components/{NewAppDialog,PrereqBanner,PublishList}.tsx`, `web/src/hooks/usePublishes.ts`, tests `web/test/{HomePage,AppPage,usePublishes}.test.tsx`
@@ -217,15 +217,15 @@
 - **"Open editor"** starts or rejoins the session and navigates to `/sessions/:id`. A `409 LOCKED` shows "<owner> is editing until <time>".
 - **Error codes** each get a plain message: `EDIT_FORBIDDEN`, `NAME_TAKEN`, `INVALID_NAME`, `PREREQUISITES_MISSING`, `MAIN_CONFLICT`, `UNRESOLVED_CONFLICTS`, `INVALID_APP`.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `HomePage`: `choosing a namespace lists its apps`; `creating an app shows its warnings`; `EDIT_FORBIDDEN on create explains the user can only read`.
   - `PrereqBanner`: `missing items offer Fix and refresh after it`.
   - `usePublishes` (fake timers): `polls until live and then stops`; `superseded stops polling`.
   - `AppPage`: `LOCKED shows the owner`; `publish error codes become messages`.
-- [ ] **Step 2: Run them:** `npm test -w web`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Verify:** `npm test && npm run typecheck`. Expected: PASS.
-- [ ] **Step 5: Commit:** `feat(web): namespaces, apps, prerequisites and publishing`
+- [x] **Step 2: Run them:** `npm test -w web`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Verify:** `npm test && npm run typecheck`. Expected: PASS.
+- [x] **Step 5: Commit:** `feat(web): namespaces, apps, prerequisites and publishing`
 
 ### Task 6: Web UI: the editor (chat, files, live preview)
 

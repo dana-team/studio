@@ -18,3 +18,32 @@ export function routeFetch(routes: Record<string, (init?: RequestInit) => Respon
     return route(init);
   });
 }
+
+export const shopApp = {
+  id: "c1/team-a/shop",
+  cluster: "c1",
+  namespace: "team-a",
+  name: "shop",
+  cloneUrl: "https://gitlab.example/team-a/shop.git",
+  webUrl: "https://gitlab.example/team-a/shop",
+  template: "ts-react-hono",
+  templateVersion: "1",
+  createdBy: "alice",
+  createdAt: "2026-12-10T10:00:00Z",
+  functions: [],
+};
+
+export function publish(id: string, phase: string, extra: Record<string, unknown> = {}) {
+  return {
+    id,
+    appId: "c1/team-a/shop",
+    kind: "publish",
+    commitSha: "abc1234def",
+    phase,
+    message: phase,
+    startedBy: "alice",
+    startedAt: "2026-12-10T11:00:00Z",
+    updatedAt: "2026-12-10T11:00:00Z",
+    ...extra,
+  };
+}
