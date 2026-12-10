@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–15 are complete and pushed (last: `feat(deploy): studio image, Helm chart and deployment guide`). Next: the final whole-plan review (fresh reviewer, most capable model), one fix pass, then plan 4.** The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
+**Status:** ✅ **Plan 3 complete (2026-12-10).** Tasks 1–15 done; final whole-plan review done and its 9 Important findings (plus 4 re-graded minors) fixed in one pass, each with a test that failed first (last commit `fix(agent): package.json scripts stay the template's`). The review, the deferred minors and every ruling are in **Implementation record** at the end of this file. **Next: plan 4** (web UI, login broker incl. R5, background functions) — to be drafted and approved before implementation.
 
 **Goal:** Build the `studio` service: a Go API that lets a logged-in capp-backend user create an app in one of their namespaces, edit it by chat with a coding model against a live preview workspace, commit every round to git, and publish it as a Capp (plus cfunc functions) built by an ImageBuild.
 
@@ -464,3 +464,115 @@ Fission functions get no environment variables of their own (cfunc's `FunctionRe
 - **Group bindings** (backend-policy mode) are synced only as GitLab group shares with a configured path prefix; with no prefix they are reported as skipped. GitLab has no generic way to add an LDAP group as a member.
 - **Publish tracking is on demand** in plan 3 (`GET …/publishes/:id` refreshes the phase as the caller). Plan 4's background function tracks publishes nobody is watching.
 - **Published apps need plan 4's broker to log in**: plan 3 sets the broker env (`appAuth`/`broker`), but `/app-login` and the JWKS are plan 4. Until then a published app redirects to a page that does not exist yet.
+
+## Implementation record (final review and rulings)
+
+**Final review** (fresh reviewer, 2026-12-10, range c94f31a..a0894a2): no Critical findings, 9 Important, 13 Minor. All 9 Important and 4 re-graded Minors were fixed in one pass, each with a test that failed first (commits 6ec1ded..6c897b4).
+
+### Fixed in the final pass
+
+- I1 session outlives access / ended session reads live draft — TestSessionRoutes_LostNamespaceAccess403, TestSessionRoutes_EndedSessionFiles409 RED→GREEN, go suite green
+- I4 namespace read access triggers studio-credential writes — TestMutatingRoutes_ViewerForbidden RED→GREEN, go suite green
+- I2 refused publish still deploys — TestPublish_InvalidAppRefusedBeforeMerge, TestCheck_InvalidManifest, TestPublish_ApplyFailureRecorded RED→GREEN, go suite green
+- I3 conflict markers published — TestPublish_UnresolvedConflicts409 RED→GREEN, go suite green
+- I5 foreign workload of the same name replaced — TestPublish_NameTaken409, TestCreateApp_NameTaken409, TestCheck_ForeignCappNameTaken, TestCheck_ForeignFunctionNameTaken, TestCheck_ForeignImageBuildNameTaken RED→GREEN, go suite green
+- I9 failed build not retryable — TestEnsure_RetriesFailedBuildOfSameRevision RED→GREEN, go suite green
+- M2 (re-graded Important: a replaced publish showed building forever) — TestPublishStatus_Superseded RED→GREEN; TestPublishRoutes updated to the new phase
+- M3 (re-graded Important: functions of a failed deploy orphaned, a cron one keeps running) — TestPublish_ApplyFailureRecorded, TestCheck_ForeignFunctionNameTaken (partial result) RED→GREEN
+- M11 part (registry.host and nfs required at startup; the runtime's NFS check was a 500 after the merge) — TestLoad_RequiresRegistryAndNFS RED→GREEN
+- I6 file/directory clash wedges the session; workspace behind the overlay after a failed round — TestWriteFile_FileDirectoryCollision, TestRound_AfterWorkspaceErrorTreeReuploaded RED→GREEN, go suite green
+- I7 lease expires mid-start; taken-over session revived — TestStartSession_SlowStartKeepsApp, TestStartSession_TakenOverWhileStartingStaysEnded, TestSendMessage_LeaseHeldElsewhere, TestUpdateSession_NeverRevivesEnded RED→GREEN, go suite green
+- I8 two studio processes on one store during Capp-mode upgrades — TestInstanceClaim, TestClaim_Grace, TestWatch_LostCallsOnLost, TestSendMessage_DuringTakeoverGrace503 RED→GREEN; verified with two real processes on one store (older exits after 5 s), go suite green
+- M9 (re-graded Important: the model could disable the checks through package.json scripts) — TestCheckContent_PackageScriptsLocked, TestWriteFile_TemplateContentRule RED→GREEN, go suite green
+- M1 (re-graded Important: every date field cost a failed tool call) — TestAddEntity_DescribesSchemaTypes RED→GREEN
+
+### Deferred minors
+
+- readGenerated trusts the workspace file list (functions/../dist/index.js matches the glob); apply CleanPath to listed paths
+- finish_reason "length" reads as invalid JSON to the model; say the reply was cut at maxTokens
+- no wall-clock limit on a round (up to ~60 model calls x timeout)
+- abandoned sessions keep a log goroutine and cached tree for the life of the process (plan 4's cleanup job ends them)
+- empty commits when the overlay equals the base tree
+- file.streaming events stream content for paths Writable will refuse
+- unknown YAML config keys are ignored silently
+- guide §8.6 says the workspace is deleted on expiry; nothing deletes it until plan 4's cleanup job
+- POST bodies are read whole before the 64 KiB check; wrap in http.MaxBytesReader
+
+### Rulings made during implementation
+
+Each is a decision taken without asking, with what it costs if wrong. Prefixes name the task (T1–T15) or the final pass (F).
+
+- **?:** - T1 ports.Deploy.Manifest (*manifest.Manifest) ↔ T2 produces internal/manifest. T1 declares Deploy without the Manifest field; T2 adds it when the package exists — avoids a forward reference — costs nothing.
+- **T1:** ports.Deploy has no Manifest field yet (added in T2) — no forward reference — none.
+- **T1:** config keeps the env func on Config.Env (plan's Load(path, env) signature had no stated use) — adapters read their secret env vars through it, testable — none.
+- **T2:** fixtures expect the instance path (schema errors) or the custom-check text, because ajv and jsonschema/v6 word schema messages differently; 'additional properties' is common to both — costs nothing.
+- **T3:** every Store method takes ctx, and Store has Ping/Close (plan listed neither) — idiomatic database/sql; /readyz needs Ping — none.
+- **T4:** WhoAmIResponse is a local copy too (pkg/api/auth is only on capp-backend PR #250, not main); capp-backend pinned to main bcbccc9 — switch both local DTO files when PR #250 and the ImageBuild work land — a field drift would show up as a decode or 400 error.
+- **T5:** NewServer returns *api.Server{Engine, API, Namespace} instead of *gin.Engine plus NamespaceRoutes(e) — later route files attach to its groups without a global — none.
+- **T6:** SetMember(ctx, group, userID, level, existing) and RemoveMember(ctx, group, userID) take GitLab ids, not usernames — the sync already holds the id from the member list or UserID, saving a lookup per call — none.
+- **T6:** added Provider.AuthorFor(ctx, username) (GitLab private commit email) outside the port; Task 12 reaches it through a small optional interface — the brief fixes the email format but names no function for it — a second git adapter must provide its own. Its test was written after the code (passed on first run).
+- **T6:** per the user ("we already use go-git in the capp-backend"), followed internal/cfuncsource: memory storage, BasicAuth, ErrRepositoryNotFound → ErrRepoNotFound, at most 4 in-memory operations (ErrBusy when the context ends first), a per-operation timeout (2 min: fetch + push, vs. cfuncsource's 60 s clone). Unlike cfuncsource's tests, ours serve file:// in process (server.DefaultServer) so no git binary is needed — none.
+- **T6:** pushes are never forced; a branch that moved after the fetch is refused by go-git's fast-forward check (and the server's old-value check) and returned as ErrBaseMoved — callers retry from a fresh read — none.
+- **T6:** keepMembers are neither removed nor re-levelled by access sync — a bot's level is the admin's choice — none.
+- **T7:** the pack-template test lives in templates/ts-react-hono/test/ as the brief says, and pack-template.mjs leaves that file (and package-lock.json, .test-* folders) out of what it packs — the test reaches up to studio's scripts/ and would fail inside every generated app — none.
+- **T7:** "except node_modules/, dist/, .data/" read as node_modules and .data at any depth but only the top dist/ — functions/*/dist bundles are committed (AGENTS.md rule 4, GeneratedPaths) — a template that adds another build dir must skip it too.
+- **T7:** added manifest.SetName(src, name) (YAML node edit, validated like AddEntity) for the skeleton's metadata.name — reuses the comment-keeping editor instead of a second one — none.
+- **T7:** Writable also refuses paths that are not clean and relative ("", absolute, "..", backslashes), .git/** and node_modules/** — the agent's file tools pass paths straight through — none.
+- **T8:** prereq is a Checker{backend, creds, cfg} with Check/Fix methods (the brief's prereq.Check/prereq.Fix need those collaborators); the routes take a small api.Prerequisites interface via api.RegisterPrereq(srv, p), wired in main — keeps the API test on a stub — none.
+- **T8:** Check returns an error only for 401 (so the API answers 401 and the UI re-logs in); any other capp-backend failure becomes that item's message, and a 409 on create counts as ok — the brief says one failure must not stop the others — none.
+- **T8:** the image pull credential is documented (patch the default ServiceAccount with imagePullSecrets: [studio-registry]) but not checked or fixed — the brief's item list leaves it out and capp-backend has no ServiceAccount route — an app's first deploy fails with ImagePullBackOff when an operator skips it; plan 4 or Task 14 can add a check.
+- **T9:** ErrStreamInterrupted lives in ports (model.go), not the adapter — the agent loop must recognise it whatever the model adapter — none.
+- **T9:** "retries up to 3 times" = 4 attempts at most; connection failures are retried like 429/5xx; other 4xx fail at once with the endpoint's message; an `error` event inside the stream fails the call — none.
+- **T9:** FileStreamer holds back a trailing incomplete UTF-8 sequence and turns lone surrogates into U+FFFD, so every text delta is valid UTF-8 (json.Marshal would otherwise rewrite broken bytes in the event) — none.
+- **T10:** ErrWorkspaceNotReady lives in ports (preview.go); config.Cluster gains AppHost/WorkspaceHost(app, ns) — Tasks 12 and 14 need both — none.
+- **T10:** the agent's own node_modules holds only its production closure (npm ls --omit=dev -w workspace: tar, http-proxy-3, debug, ms, follow-redirects), copied in the build stage — image 410 → 415 MB — a new agent dependency is picked up by the same npm ls.
+- **T10:** container check done with @rcs/sdk pinned as file:/opt/template/node_modules/@rcs/sdk (0.2.0 is not published anywhere reachable): install exit 0, replaced the app's node_modules link with a real folder, the agent's tar/http-proxy-3 stayed and /_ws/files answered 200 — documented that workspace pods need egress to the npm mirror — none.
+- **T10:** the agent client turns a 404 into ports.ErrNotFound (DeleteFile treats it as done) — none.
+- **T11:** agent.Deps is {Model, Workspace, Template, Limits{MaxSteps, MaxCheckAttempts, HistoryRounds}} (zero → 60/3/10) — the brief named Run(ctx, d Deps, …) without fields — Task 12 builds it from config.Agent.
+- **T11:** added ErrWorkspace: a workspace PutFile/DeleteFile/Exec/ListFiles/GetFile failure ends the round instead of going back to the model (the model cannot fix it; Task 12's workspace_error reason needs it) — none.
+- **T11:** run_check also runs install first when package.json changed since the last install (otherwise the model sees spurious missing-module errors) — one extra install per package.json change.
+- **T11:** CleanPath also rejects empty/"." segments ("a//b", "a/./b", trailing "/") and invalid UTF-8 — canonical paths only; Template.Writable already refused non-clean paths — none.
+- **T11:** a write whose content equals the current file is a no-op (no event, Changed unchanged); generated files are written back only when they differ — keeps "nothing changed" rounds from committing — none.
+- **T11:** the "no tool calls" reminder counts consecutive tool-less turns (reset by a turn with tool calls); the step limit still bounds the round — none.
+- **T11:** CheckFailure/ChecksError (errors.Is ErrChecksFailed) carry the last finish's failures; a manifest parse failure is reported as check "rcs-app.yaml" — none.
+- **T12:** CreateApp returns (App, warnings []string, error); the API answers 201 {app, warnings} — the brief said access-sync problems "become part of the response" without a shape — none.
+- **T12:** an existing repo whose main has no (or an invalid) rcs-app.yaml is refused with 409 NOT_AN_APP instead of committing the skeleton over it — never overwrite someone's repository — a user must pick another name or fix the repo.
+- **T12:** commit authors come from an optional AuthorFor(ctx, username) on the git provider (gitlab.Provider has it); otherwise <user>@users.noreply.studio — GitProvider port unchanged — none.
+- **T12:** draft_moved fails the round but moves the session onto the new draft head (overlay kept, workspace re-uploaded), so the next round commits on top with the overlay's files winning — otherwise every later round fails draft_moved forever — a hand edit to the same file on studio/draft is overwritten by the session's version.
+- **T12:** added reasons `interrupted` (a round left running by a previous process is ended on the next message; studio runs one replica) and `internal_error` (store/unexpected errors; details only in the log) — none.
+- **T12:** a round with no changes ends `committed` with an empty sha and emits round.committed {sha: ""} — the UI still shows the summary — none.
+- **T12:** SSE data line is {seq, type, at, data} with an `event: <type>` line and `id: <seq>` only for persisted events; Subscribe takes (ctx, caller, id, after) and reads the replay before returning so live events always follow it — none.
+- **T12:** taking over an expired session ends it (session.ended taken_over) but reuses the existing workspace Capp, whose RCS_PREVIEW_USER/GROUPS still name the earlier user until it is deleted — workspacecapp.Ensure never changes an existing Capp (Task 10) and changing it would roll the pod mid-upload — the new user previews the app as the earlier user (preview data only); fix in plan 4 (update env + wait for the new revision) — flagged to the user.
+- **T12:** no reaper for abandoned sessions' workspaces — deleting a workspace needs the user's token, which studio does not keep — a closed tab keeps a pod until the owner ends the session or someone takes over; documented in guide §8.8 with the kubectl command.
+- **T12:** session routes check ownership only (not namespace access again) — the owner had access when the session started — a user removed from the namespace keeps their open session until it ends.
+- **T12:** messages are capped at 64 KiB; the same user starting a second session while the first is still `starting` gets 409 naming themselves — none.
+- **T12:** API routes (apps.go, sessions.go) were written before their tests; tests passed first run, then were mutation-checked (ignoring Last-Event-ID fails TestEvents_ResumeFromLastEventID; disabling the owner check fails TestSessionRoutes_OtherUser404 in 2 s after adding a request timeout) — none.
+- **T12:** shutdown cancels request contexts first (BaseContext) so SSE streams close, then Shutdown, then sessions.Close (running rounds end cancelled) — guide asks for terminationGracePeriodSeconds ≥ 40 — none.
+- **T13:** dataFromEnv takes the secrets root from its env argument (env.RCS_SECRETS_ROOT ?? "/secrets"), not process.env, so injected envs are self-contained — none.
+- **T13:** mountedEnv skips entries starting with ".." (Kubernetes' ..data / ..<timestamp> dirs in Secret volumes) and reads only regular files (following the key symlinks) — added test "skips Kubernetes' hidden ..data entries" — none.
+- **T13:** mountedEnv is also exported from @rcs/sdk/data — tests and functions can call it — none.
+- **T14:** added internal/cappbackend/backendtest (in-memory capp-backend recording writes) for the builder and runtime tests — none.
+- **T14:** registry.Deps gains Credentials and AppAuth (built before the runtime, which needs the registry Secret name and AppEnv) — none.
+- **T14:** ports.ErrInvalidApp; the runtime validates (auth disabled, RCS_*/PORT env, nfs unset) before any write; session maps it to 422 INVALID_APP — but it is found after the merge to main and the ImageBuild update, so a refused publish still leaves main merged and a build running — the user fixes rcs-app.yaml and publishes again.
+- **T14:** BuildStatus gains Revision and Observed (observedGeneration ≥ generation); PublishStatus stays `building` until the ImageBuild reports this publish's revision as observed, so the previous build's Succeeded is never taken for this one — none.
+- **T14:** function secret volumes send only secretName (cfunc: name and mountPath are optional for functions; the SecretVolume struct sends them as "") — if cfunc rejects "" the first publish with functions fails with its message.
+- **T14:** trigger names use the trigger's index within the function (http-0, cron-1, …); App.Functions and DeployResult.Functions hold the manifest's short names (the cfunc name is <app>-<fn>) — none.
+- **T14:** nfs.capacity defaults to 1Gi (config) — capacity is required by the Capp NFS volume — none.
+- **T14:** the prerequisites are checked against the manifest about to be published (draft for publish, main for sync), before the merge; the cfunc pool counts only when it has functions — none.
+- **T14:** PublishStatus writes the Store only when the phase or message changes; there is no timeout on `deploying` — a Capp that never becomes Ready stays deploying with its Ready message.
+- **T14:** publish/sync/publishes routes were written before their API test; mutation-checked (dropping the publish's app check fails TestPublishRoutes) — none.
+- **T15:** the studio image build was NOT run — no Docker daemon in this session; each stage's commands were run outside Docker instead (static CGO_ENABLED=0 build; pack-template --skip-lock in a context-shaped copy), and the guide marks the docker build "not verified here" with a smoke test — a Dockerfile mistake shows up on the first real build.
+- **T15:** Capp mode uses timeoutSeconds/routeTimeoutSeconds 600 (Knative's default max-revision-timeout) rather than an hour; the event stream reconnects with Last-Event-ID — none.
+- **T15:** chart extras beyond the brief: Recreate strategy, read-only root fs with a /tmp emptyDir, optional Ingress with SSE annotations, optional trustedCA ConfigMap (SSL_CERT_FILE, as capp-backend's chart), probes on /healthz and /readyz — none.
+- **T15:** STUDIO_MODEL_API_KEY is an optional secretKeyRef (endpoints without auth), the other three required — none.
+- **T15:** build arg PACK_SKIP_LOCK=1 maps to pack-template --skip-lock; GO_IMAGE/NODE_IMAGE/RUNTIME_IMAGE/GOPROXY added for air-gapped builds; guide §3.4 covers Go module mirroring (GOPROXY or vendor) — none.
+- **T15:** removed templates/ts-react-hono/.vitest (an output file from a verbose vitest run in this session) and ignored .vitest/ in .gitignore and .dockerignore — none.
+- **T15:** verified the chart's rendered studio.yaml (defaults, and the guide's annotated values) by loading it in the real binary: /healthz 200 — none.
+- **F:** the edit probe is GET secrets/names as the caller (403 → 403 EDIT_FORBIDDEN), cached 30 s; prerequisites/fix is not gated (it writes only as the user) — every studio feature writes Secrets as the user and k8s view cannot list them; backend-policy viewers that can list secrets would pass (reviewer declined to judge) — cost if wrong: a backend-policy viewer can still create an app repo.
+- **F:** ownership is recognised by what studio writes (Capp imageUpdate repository = the app's image, ImageBuild outputImage = the app's image, function source URL = the app's clone URL), since capp-backend's request DTOs carry no labels — cost if wrong: a hand-made Capp that tracks exactly studio's image path for that app would be adopted.
+- **F:** a failed build of the same revision is retried by deleting and recreating the ImageBuild (plan 1's API has no rebuild field) — cost if wrong: the ImageBuild's history (last BuildRun) is reset.
+- **F:** "superseded" = a newer publish record of the app exists (Store order, rowid tie-break), not derived from the ImageBuild — cost if wrong: none known.
+- **F:** a starting session's lease is 15 min (startTTL) instead of a renewal goroutine; the Store refuses non-terminal writes to an ended/failed session instead of per-field targeted updates — cost if wrong: a studio crash mid-start blocks the app for up to 15 min.
+- **F:** the reviewer's disagreement with ruling 69 is accepted — shutdown closes event streams only (RegisterOnShutdown) and lets other requests finish — TestEvents_CloseStreamsEndsStream RED→GREEN — cost if wrong: a long request can hold the shutdown to its 30 s limit.
+- **F:** newest process wins the store (no readiness wait) because a new Knative revision that waited for the old one to release would never become ready — cost if wrong: up to ~5 s of two processes writing SQLite, safe only with working NFS locks.
+- **F:** declined-to-judge items (Gitaly duplicate-tree behaviour, backend-policy viewer reach, GitLab bot as direct Owner, Knative acceptance of the Capp-mode pod spec, cfunc empty secret-volume fields, <app>-<fn> name length limits, docker build, gateway tool-call deltas without index) stand as "to verify on first deployment"; I6's fix removes the duplicate-tree path, I4's probe covers k8s-mode viewers — cost if wrong: a backend-policy viewer could create an app repo; a long <app>-<fn> name fails at publish with cfunc's own error.
