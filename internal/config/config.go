@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -40,10 +41,14 @@ type Config struct {
 		Timeout time.Duration `yaml:"timeout"`
 	} `yaml:"cappBackend"`
 	Clusters []Cluster `yaml:"clusters"`
-	// Web.Dir holds the built web UI (index.html, assets/).
-	Web struct {
-		Dir string `yaml:"dir"`
-	} `yaml:"web"`
+	// Console is the RCS console (capp-frontend), which serves studio's UI
+	// in its Studio section: it calls the API from the browser, and app
+	// users log in on its /app-login. ExtraOrigins may also call the API
+	// (e.g. http://localhost:3000 for UI development).
+	Console struct {
+		URL          string   `yaml:"url"`
+		ExtraOrigins []string `yaml:"extraOrigins"`
+	} `yaml:"console"`
 	Registry struct {
 		Host    string `yaml:"host"`
 		Project string `yaml:"project"`
@@ -147,7 +152,6 @@ func (c *Config) defaults() {
 		}
 	}
 	set(&c.Listen, ":8080")
-	set(&c.Web.Dir, "/opt/studio/web")
 	set(&c.Registry.Project, "rcs-apps")
 	set(&c.NFS.Capacity, "1Gi")
 	set(&c.Cfunc.Pool, "studio-node")
@@ -173,6 +177,16 @@ func (c *Config) validate() error {
 	}
 	if c.CappBackend.URL == "" {
 		errs = append(errs, errors.New("cappBackend.url is required"))
+	}
+	if c.Console.URL == "" {
+		errs = append(errs, errors.New("console.url is required: the RCS console that serves studio's UI"))
+	} else if !isOrigin(c.Console.URL) {
+		errs = append(errs, fmt.Errorf("console.url %q must be an http(s) URL with no path, e.g. https://console.example.com", c.Console.URL))
+	}
+	for i, o := range c.Console.ExtraOrigins {
+		if !isOrigin(o) {
+			errs = append(errs, fmt.Errorf("console.extraOrigins[%d] %q must be an origin, e.g. http://localhost:3000", i, o))
+		}
 	}
 	if len(c.Clusters) == 0 {
 		errs = append(errs, errors.New("clusters: at least one cluster is required"))
@@ -203,6 +217,27 @@ func (c *Config) validate() error {
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// ConsoleOrigins are the origins that may call the API from a browser.
+func (c *Config) ConsoleOrigins() []string {
+	out := []string{strings.TrimRight(c.Console.URL, "/")}
+	for _, o := range c.Console.ExtraOrigins {
+		out = append(out, strings.TrimRight(o, "/"))
+	}
+	return out
+}
+
+// AppLoginURL is the console page app users are sent to to log in.
+func (c *Config) AppLoginURL() string {
+	return strings.TrimRight(c.Console.URL, "/") + "/app-login"
+}
+
+// isOrigin: scheme http(s), a host, and nothing after it but an optional "/".
+func isOrigin(s string) bool {
+	u, err := url.Parse(s)
+	return err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && u.User == nil &&
+		(u.Path == "" || u.Path == "/") && u.RawQuery == "" && u.Fragment == ""
 }
 
 func (c *Config) ports() map[string]Port {

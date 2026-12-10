@@ -10,6 +10,8 @@ import (
 
 const minimal = `
 publicURL: https://studio.example.com
+console:
+  url: https://console.example.com
 cappBackend:
   url: https://capp-backend.example.com
 clusters:
@@ -45,8 +47,35 @@ func TestLoad_Defaults(t *testing.T) {
 	if c.CappBackend.Timeout != 30*time.Second || c.Registry.Project != "rcs-apps" || c.Cfunc.Pool != "studio-node" || c.Cfunc.Flavor != "node" {
 		t.Fatalf("defaults: %+v", c)
 	}
-	if c.Web.Dir != "/opt/studio/web" {
-		t.Fatalf("web.dir default %q", c.Web.Dir)
+}
+
+// Studio's UI is the RCS console's Studio section: the console may call the
+// API from the browser, and app users log in on its /app-login.
+func TestLoad_Console(t *testing.T) {
+	c, err := Load(write(t, withOrigins(`["http://localhost:3000"]`)), noEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ConsoleOrigins(); len(got) != 2 || got[0] != "https://console.example.com" || got[1] != "http://localhost:3000" {
+		t.Fatalf("origins %v", got)
+	}
+	if c.AppLoginURL() != "https://console.example.com/app-login" {
+		t.Fatalf("app login %q", c.AppLoginURL())
+	}
+	for name, body := range map[string]string{
+		"missing":    strings.Replace(minimal, "  url: https://console.example.com\n", "", 1),
+		"relative":   strings.Replace(minimal, "https://console.example.com", "console.example.com", 1),
+		"path":       strings.Replace(minimal, "https://console.example.com", "https://example.com/console", 1),
+		"bad origin": withOrigins(`["http://localhost:3000/x"]`),
+		"ftp":        strings.Replace(minimal, "https://console.example.com", "ftp://console.example.com", 1),
+	} {
+		if _, err := Load(write(t, body), noEnv); err == nil || !strings.Contains(err.Error(), "console.") {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+	// The UI is no longer served: an old web.dir is refused, not ignored.
+	if _, err := Load(write(t, minimal+"web:\n  dir: /opt/studio/web\n"), noEnv); err == nil || !strings.Contains(err.Error(), "web") {
+		t.Fatalf("web.dir: %v", err)
 	}
 }
 
@@ -138,4 +167,8 @@ func TestLoad_MaxRoundDurationDefault(t *testing.T) {
 	if err != nil || c.Agent.MaxRoundDuration != 20*time.Minute {
 		t.Fatalf("%v %v", c.Agent.MaxRoundDuration, err)
 	}
+}
+
+func withOrigins(list string) string {
+	return strings.Replace(minimal, "  url: https://console.example.com\n", "  url: https://console.example.com\n  extraOrigins: "+list+"\n", 1)
 }

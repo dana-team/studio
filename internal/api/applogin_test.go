@@ -19,7 +19,7 @@ const goodState = "abcdefghijklmnopqrstuvwxyz012345"
 func appLoginEnv(t *testing.T) *sessionEnv {
 	t.Helper()
 	se := newSessionEnv(t)
-	b := broker.New("https://studio.example.com", ed25519.NewKeyFromSeed(make([]byte, 32)), 12*time.Hour)
+	b := broker.New("https://studio.example.com", "https://console.example.com/app-login", ed25519.NewKeyFromSeed(make([]byte, 32)), 12*time.Hour)
 	RegisterAppLogin(se.srv, se.svc, b)
 	if _, _, err := se.svc.CreateApp(context.Background(), ports.Caller{Token: "t-alice", Username: "alice"}, "c1", "ns1", "shop"); err != nil {
 		t.Fatal(err)

@@ -69,7 +69,7 @@ Market research (December 2026) found no existing open-source tool that does thi
 
 A new repository, **`github.com/dana-team/studio`** (cloned next to the other projects as `studio/`):
 - repo root: Go API (Gin, matching capp-backend). It imports `capp-backend/pkg/api` DTOs.
-- `web/`: React + Vite UI, matching capp-frontend conventions.
+- `web/`: React + Vite UI, matching capp-frontend conventions. **Superseded 2026-12-10:** the UI moved into capp-frontend as its Studio section (`src/studio/`), so users log in once and app logins ride the console's session; this repository serves only the API.
 - `templates/`: app skeleton(s).
 - `sdk/`: the `@rcs/sdk` TypeScript package, published to the internal npm mirror.
 - `workspace/`: the preview workspace image.

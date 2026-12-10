@@ -1,5 +1,5 @@
-# RCS Studio image: the studio binary, its web UI and the packed
-# ts-react-hono template. Build from the repository root:
+# RCS Studio image: the studio binary and the packed ts-react-hono template.
+# (Studio's UI is the RCS console's Studio section, in capp-frontend.) Build from the repository root:
 #
 #   docker build -t studio \
 #     --build-arg SDK_VERSION=0.3.0 \
@@ -42,22 +42,8 @@ RUN test -n "$SDK_VERSION" || { echo "build arg SDK_VERSION is required" >&2; ex
       node scripts/pack-template.mjs --sdk-version "$SDK_VERSION" --registry "$NPM_REGISTRY" --out /out/ts-react-hono; \
     fi
 
-# The web UI. npm sees the repository's workspaces through their
-# package.json files but installs only the web workspace's packages.
-FROM ${NODE_IMAGE} AS web
-ARG NPM_REGISTRY
-WORKDIR /src
-COPY package.json package-lock.json .npmrc ./
-COPY sdk/package.json sdk/
-COPY templates/ts-react-hono/package.json templates/ts-react-hono/
-COPY web web
-RUN npm ci --workspace web --include-workspace-root=false --ignore-scripts \
-      --registry="${NPM_REGISTRY:-https://registry.npmjs.org/}" \
- && npm run build -w web
-
 FROM ${RUNTIME_IMAGE}
 COPY --from=build /out/studio /usr/local/bin/studio
-COPY --from=web /src/web/dist /opt/studio/web
 COPY --from=template /out/ts-react-hono /opt/studio/templates/ts-react-hono
 USER 65532:65532
 EXPOSE 8080

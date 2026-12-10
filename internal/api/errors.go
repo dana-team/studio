@@ -56,3 +56,7 @@ type UserError struct {
 }
 
 func (e *UserError) Error() string { return e.Message }
+
+func apiNotFound(c *gin.Context) {
+	abort(c, http.StatusNotFound, "NOT_FOUND", "not found")
+}

@@ -14,8 +14,9 @@ existingSecret: studio-secrets
 # Studio runs as a Capp: always one replica (spec D12; its SQLite store has
 # one writer and sessions keep running rounds in memory), never scaled to
 # zero. The store lives on NFS (journalMode is forced to delete, since WAL is
-# unsafe on NFS). The route serves the web UI, the API, /app-login and the
-# JWKS, so config.publicURL must be https://<capp.hostname>.
+# unsafe on NFS). The route serves the API and the JWKS, so config.publicURL
+# must be https://<capp.hostname>. Studio's UI is the RCS console's Studio
+# section (config.console.url).
 capp:
   hostname: ""            # required, e.g. studio.apps.example.com
   nfs:
@@ -57,6 +58,12 @@ resources:
 config:
   listen: ":8080"                          # default :8080
   publicURL: ""                          # required: https://<capp.hostname> (login broker issuer)
+
+  # The RCS console (capp-frontend) serves studio's UI and its /app-login;
+  # set its studioUrl to https://<capp.hostname>.
+  console:
+    url: ""                                # required, e.g. https://console.apps.example.com
+    extraOrigins: []                       # more origins that may call the API
 
   cappBackend:
     url: https://capp-backend.example.com  # required

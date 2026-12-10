@@ -44,7 +44,7 @@ func decode(t *testing.T, part string, out any) {
 }
 
 func TestIssue_VerifiesAgainstJWKS(t *testing.T) {
-	b := New("https://studio.example.com/", seedKey(0), 12*time.Hour)
+	b := New("https://studio.example.com/", "https://console.example.com/app-login", seedKey(0), 12*time.Hour)
 	now := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
 	tok, exp, err := b.Issue(ports.Caller{Username: "alice", Groups: []string{"team-a"}}, "c1/ns1/shop", "state-abcdefghijklmnopqrstuv", now)
 	if err != nil {
@@ -113,7 +113,7 @@ func TestNew_KeyRequiredAndEd25519(t *testing.T) {
 // verify, so the SDK is tested against this signer.
 func TestSDKFixture(t *testing.T) {
 	const file = "../../../../sdk/test/fixtures/broker.json"
-	b := New("https://studio.example.com", seedKey(2), 100*365*24*time.Hour)
+	b := New("https://studio.example.com", "https://console.example.com/app-login", seedKey(2), 100*365*24*time.Hour)
 	if *update {
 		tok, _, err := b.Issue(ports.Caller{Username: "alice", Groups: []string{"team-a"}}, "c1/ns1/shop", "n0nce-for-the-sdk-fixture-0001",
 			time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
@@ -149,5 +149,19 @@ func TestSDKFixture(t *testing.T) {
 	sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
 	if !ed25519.Verify(seedKey(2).Public().(ed25519.PublicKey), []byte(parts[0]+"."+parts[1]), sig) {
 		t.Fatal("fixture token does not verify")
+	}
+}
+
+// App users log in on the RCS console's /app-login (studio has no UI); the
+// tokens stay studio's, so the issuer and JWKS stay on studio's URL.
+func TestAppEnv_LoginOnTheConsole(t *testing.T) {
+	b := New("https://studio.example.com/", "https://console.example.com/app-login", seedKey(0), time.Hour)
+	env := map[string]string{}
+	for _, e := range b.AppEnv(ports.RepoRef{}) {
+		env[e.Name] = e.Value
+	}
+	if env["RCS_AUTH_LOGIN_URL"] != "https://console.example.com/app-login" || env["RCS_AUTH_ISSUER"] != "https://studio.example.com" ||
+		env["RCS_AUTH_JWKS_URL"] != "https://studio.example.com/.well-known/jwks.json" {
+		t.Fatalf("%v", env)
 	}
 }

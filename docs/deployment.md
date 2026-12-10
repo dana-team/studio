@@ -5,7 +5,7 @@ This guide lists everything RCS Studio needs to run, and how to configure each p
 | Status of this guide | |
 |---|---|
 | Covers | the app side: `@rcs/sdk`, the `ts-react-hono` template, the workspace image (implementation plan 2) |
-| Not yet | the studio service (plan 3) and the studio web UI, login broker and background functions (plan 4). Their sections are marked **added by plan 3/4**. |
+| Also | the studio service (plan 3), the login broker and background functions (plan 4). Studio's UI is the RCS console's Studio section (capp-frontend), §8.11. |
 
 Each command below is marked **verified** (run while writing this guide, with the result shown) or **not verified** (needs a cluster or a registry that was not available).
 
@@ -34,7 +34,8 @@ Each command below is marked **verified** (run while writing this guide, with th
 | Component | Runs as | Where | Built from |
 |---|---|---|---|
 | Studio API | a Capp, one replica, Helm chart `deploy/helm/studio` (§8.10) | studio's namespace | the repository's root `Dockerfile` (§4.4) |
-| Studio web UI + login broker | served by the studio binary, in the same Capp | studio's namespace | `studio/web` (plan 4) |
+| Studio UI | the **Studio** section of the RCS console (capp-frontend), lazy-loaded and shown when the console's `studioUrl` is set (§8.11) | the console's namespace | `capp-frontend/src/studio` |
+| Login broker | the studio binary (API, JWKS) and the console's `/app-login` page | studio's namespace | this repository (§8.12) |
 | Workspace (live preview) | Capp, one per editing session, `minScale: 1` | the user's namespace | `workspace/Dockerfile` (this guide, §4.2) |
 | Generated app | Capp with `imageUpdate` | the user's namespace | the app repo's `Dockerfile`, built by an `ImageBuild` |
 | App functions | cfunc functions (Fission) | the user's namespace | `functions/<name>/dist/index.js` in the app repo |
@@ -91,7 +92,7 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 
 ### 3.2 npm packages
 
-Every npm package the template, the workspace and studio's web UI need is pinned in the repository's `package-lock.json`. This prints the full list as `name@version`, including the native binaries of every platform (esbuild, rolldown, lightningcss, TypeScript 7). Mirror all of them, because the build runs on Alpine (musl) and developers may run on other platforms. **Verified** (211 packages at the time of writing):
+Every npm package the template and the workspace need is pinned in the repository's `package-lock.json`. This prints the full list as `name@version`, including the native binaries of every platform (esbuild, rolldown, lightningcss, TypeScript 7). Mirror all of them, because the build runs on Alpine (musl) and developers may run on other platforms. **Verified** (211 packages at the time of writing):
 
 ```bash
 node -e '
@@ -131,7 +132,7 @@ All commands run from the studio repository root.
 
 ```bash
 npm ci                     # verified
-npm test                   # verified: builds the SDK, then 100 SDK + 29 workspace + 52 web UI + 15 template tests pass
+npm test                   # verified: builds the SDK, then 100 SDK + 30 workspace + 15 template tests pass (studio's UI tests live in capp-frontend)
 npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
 npm pack -w sdk            # rcs-sdk-0.3.0.tgz (dist + package.json)
 npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)
@@ -217,9 +218,7 @@ Stages:
 
 1. **`build`** compiles a static binary (`CGO_ENABLED=0`). Verified: the same `go build` outside Docker gives a statically linked binary.
 2. **`template`** runs `scripts/pack-template.mjs` (§4.1) into `/opt/studio/templates/ts-react-hono`. It needs `@rcs/sdk@SDK_VERSION` on the mirror. `--build-arg PACK_SKIP_LOCK=1` skips the lockfile for a local build only; studio refuses to start with that template unless you mount a packed one over it. Verified outside Docker, with `--skip-lock`.
-3. **`web`** builds studio's web UI: it copies the root `package.json`, `package-lock.json` and `.npmrc`, the `package.json` of `sdk` and of the template (so npm sees the workspaces), and `web/`, then runs `npm ci --workspace web --include-workspace-root=false --ignore-scripts --registry "$NPM_REGISTRY"` and `npm run build -w web`. It needs the web UI's packages on the mirror (§3.2's list includes them). Verified outside Docker in a clean copy.
-   `web/mock-server/` (the in-memory mock backend for UI development, `npm run dev:mock -w web`; see its README) is only loaded by the Vite dev server: the production bundle contains none of it.
-4. The **runtime** stage contains only the binary (`/usr/local/bin/studio`), the web UI (`/opt/studio/web`, the default `web.dir`, §8.11) and the template. It runs as user 65532 and listens on 8080. Studio runs no other program: git is go-git in the process, SQLite is pure Go.
+3. The **runtime** stage contains only the binary (`/usr/local/bin/studio`) and the template. It runs as user 65532 and listens on 8080. Studio runs no other program: git is go-git in the process, SQLite is pure Go.
 
 **Verified** with Docker 29.9.3 against the public registries, with `--build-arg PACK_SKIP_LOCK=1` (no mirror holds `@rcs/sdk` there) and the smoke test below with a packed template mounted over the image's. Plan 4 verified that build; plan 3 could only run the stage commands one by one.
 
@@ -235,7 +234,7 @@ docker run --rm -d -p 18080:8080 --name studio \
   registry.internal/rcs-studio/studio:<version>
 curl -s localhost:18080/healthz           # ok
 curl -s localhost:18080/api/v1/me         # 401 UNAUTHORIZED: a capp-backend token is required
-curl -s localhost:18080/ | grep '<title>' # <title>Studio</title>: the web UI
+curl -s localhost:18080/                  # 404 NOT_FOUND: studio serves no UI (the RCS console does, §8.11)
 docker rm -f studio
 ```
 
@@ -439,7 +438,7 @@ Functions get no environment variables of their own (cfunc mounts Secrets, it do
 | `RCS_DATA_URL` | — | the main Capp's internal URL + `/_rcs/data` (file) | — |
 | `RCS_DATA_TOKEN` | from the runtime Secret `studio-rt-<app>` (`secretKeyRef`); the endpoint refuses to start without it | same value (file) | random |
 | `RCS_AUTH_MODE` | `broker` | — | `preview` |
-| `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL`, `RCS_AUTH_LOGIN_URL` | `<publicURL>`, `<publicURL>/.well-known/jwks.json`, `<publicURL>/app-login` (studio's login broker; served by plan 4) | — | — |
+| `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL`, `RCS_AUTH_LOGIN_URL` | `<publicURL>`, `<publicURL>/.well-known/jwks.json`, `<console.url>/app-login` (studio's login broker, §8.12) | — | — |
 | `RCS_MANIFEST_PATH` | default `./rcs-app.yaml` | not used: the manifest is built into the bundle | default |
 
 Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `/_rcs/auth/callback` (login callback), `/api/me` (current user).
@@ -684,7 +683,7 @@ config:
     options: { image: registry.internal/rcs-studio/workspace:<version>, size: medium }
 ```
 
-Every key not shown keeps the chart's default, which is the example config (`config/studio.example.yaml`). The image carries the web UI at `/opt/studio/web`, which is `web.dir`'s default (§8.11): leave it unset.
+Every key not shown keeps the chart's default, which is the example config (`config/studio.example.yaml`).
 
 **3. Install:**
 
@@ -695,33 +694,34 @@ kubectl -n rcs-studio get capp studio -w        # until Ready
 
 What it creates:
 
-- a ConfigMap with `studio.yaml`, and a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by UID 65532, and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`. The route serves the web UI, the API, `/app-login` and the JWKS on one origin, which is why the chart refuses a `publicURL` other than `https://<capp.hostname>`. **Upgrades:** Knative starts the new revision before the old one stops, so for a moment two studio processes share the store. The newest one claims it at startup; the older one notices within 5 seconds and shuts down (`a newer studio process claimed the store`), and the newer one holds back new rounds for 40 seconds (`STARTING`, 503) so the older one can stop its own. NFS locking must work (§5.4) for that overlap to be safe.
+- a ConfigMap with `studio.yaml`, and a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by UID 65532, and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`. The route serves the API and the JWKS, which is why the chart refuses a `publicURL` other than `https://<capp.hostname>`. The chart also refuses a render without `config.console.url` (§8.11). **Upgrades:** Knative starts the new revision before the old one stops, so for a moment two studio processes share the store. The newest one claims it at startup; the older one notices within 5 seconds and shuts down (`a newer studio process claimed the store`), and the newer one holds back new rounds for 40 seconds (`STARTING`, 503) so the older one can stop its own. NFS locking must work (§5.4) for that overlap to be safe.
 - with `jobs.enabled: true`: the background jobs' Fission function, its three TimeTriggers, and studio's service identity (§8.13).
 
 **Network egress from the studio pod:** capp-backend, GitLab (API and git over HTTPS), the model endpoint, and every `workspaceHostname` (studio calls the workspace agent through the ingress). Studio does not reach the registry or the npm mirror at runtime.
 
 ---
 
-### 8.11 Web UI and login
+### 8.11 The UI: the RCS console's Studio section
 
-Studio serves its own web UI from the same address as its API (`publicURL`). There is no separate UI Deployment and no CORS to configure.
+Studio has no UI of its own. Its pages are the **Studio** section of the RCS console (capp-frontend, `src/studio/`, added in [capp-frontend#233](https://github.com/dana-team/capp-frontend/pull/233)), next to Capps, Functions, Secrets and ConfigMaps. Users log in once, to the console; the console calls studio's API from the browser with the same capp-backend token it uses for capp-backend.
 
-- **Where the UI comes from:** `web.dir` in `studio.yaml` (default `/opt/studio/web`, where the image puts the built UI). If the directory is missing, studio logs `web UI not served` once and serves only the API.
-- **How users log in:** the login is capp-backend's own. Studio passes two calls through to capp-backend without a token:
-  - `GET /api/v1/auth/mode` tells the UI which login form to show.
-  - `POST /api/v1/auth/login` takes `{username, password}` in capp-backend's `openshift` and `ldap` modes and answers `{accessToken, expiresAt}`. Studio drops the refresh token, so when the token expires the user logs in again.
-  - Users can also paste a token they already have (for example `oc whoami -t`).
-- **What studio never does:** it never logs or stores the password, and the login answer carries `Cache-Control: no-store`.
-- **Unsupported mode:** capp-backend's `passthrough` mode is not supported, because it cannot tell studio who the user is (`whoami` answers 501).
-- **Caching:** files under `/assets/` have content hashes in their names and are cached for a year. Every other UI path returns `index.html` with `Cache-Control: no-cache` and `Content-Security-Policy: frame-ancestors 'none'`, so studio cannot be framed by another site.
+**Configure both sides:**
+- **Studio:** `console.url` in `studio.yaml` (required; the chart's `config.console.url`) is the console's URL, an origin with no path, e.g. `https://console.apps.example.com`. Studio sends CORS headers for that origin (and for `console.extraOrigins`, e.g. `http://localhost:3000` for UI development) on `/api/v1/*` only, refuses other origins' preflights, and allows no cookies: the token travels in the `Authorization` header. It also gives apps `<console.url>/app-login` as their login page (§8.12).
+- **Console:** its Helm value `studioUrl` (env `STUDIO_URL`, read at runtime from `/config.js`) is studio's `publicURL`. With it empty, the console shows no Studio section. The console also shows Studio only for clusters listed in studio's `GET /api/v1/clusters`.
+
+**What the console needs from capp-backend:** nothing new. Studio checks each token with capp-backend's `whoami` (§5.2), so studio and the console must use **the same capp-backend**.
+
+**Unsupported mode:** capp-backend's `passthrough` mode is not supported, because it cannot tell studio who the user is (`whoami` answers 501).
+
+**Studio's own address** serves only the API, the JWKS, `/healthz`, `/readyz` and `/internal/jobs/*`; every other path answers a JSON 404. The console's Caddy sends `Content-Security-Policy: frame-ancestors 'none'`, so the UI cannot be framed by another site.
 
 ### 8.12 App login broker
 
 Generated apps log their users in through studio (spec D11). Nothing is configured per app.
 
 **The flow:**
-1. A user opens an app without a session. The app (SDK `@rcs/sdk` 0.3.0 or later) sets a short-lived `rcs_login_state` cookie and redirects to `<publicURL>/app-login?app=<cluster/namespace/app>&return=<path>&state=<state>`.
-2. Studio's `/app-login` page makes sure the user is logged in to studio (§8.11), then calls `POST /api/v1/app-login` as them.
+1. A user opens an app without a session. The app (SDK `@rcs/sdk` 0.3.0 or later) sets a short-lived `rcs_login_state` cookie and redirects to the console's `<console.url>/app-login?app=<cluster/namespace/app>&return=<path>&state=<state>`.
+2. The console's `/app-login` page makes sure the user is logged in to the console (it sends them through the console's login and back), then calls studio's `POST /api/v1/app-login` as them. A user already logged in to the console sees no form: the page only says "Opening the app…".
 3. Studio checks who may use the app:
    - When main's `rcs-app.yaml` lists `spec.auth.allowedUsers` or `allowedGroups`, the lists decide.
    - Otherwise the user needs read access to the app's namespace, checked as them against capp-backend.
@@ -813,12 +813,12 @@ No cluster was available when this was written, so **every step below is to veri
 
 **In the browser** (the normal way):
 
-1. Open studio's URL and log in. Choose a namespace. If a banner lists missing prerequisites, press **Fix** (§6).
+1. Open the RCS console, log in, and go to **Studio**. Choose a namespace in the top bar. If a banner lists missing prerequisites, press **Fix** (§6).
 2. **New app** → name `todo` → **Create**. Warnings, if any, appear in the dialog. A GitLab project `rcs-apps/<cluster>/<ns>/todo` exists with `main` and `studio/draft`.
 3. Open the app and press **Open editor**. The editor shows chat, files and the live app; the live app loads once the workspace is ready (press **New link** if it shows an expired link).
 4. Ask "add a Ticket entity with a list page". The box stays disabled while the round runs; files stream into the file pane, the checks run, and the round ends with a summary. `studio/draft` has a commit authored by you.
 5. Press **Publish**. On the app page the publish goes `building` → `deploying` → `live` (a build takes minutes; the Capp picks the image up within `pollInterval`, §5.1).
-6. Open `https://todo-<ns>.<apps domain>`: it sends you through studio's `/app-login` and back, logged in (§8.12).
+6. Open `https://todo-<ns>.<apps domain>`: it sends you through the console's `/app-login` and back, logged in (§8.12).
 7. Back in the editor, press **End session**: the workspace Capp and its Secret are deleted.
 
 **With curl** (the reference; the UI makes these same calls). `S` is studio's URL and `T` a capp-backend token.
@@ -844,7 +844,7 @@ curl -s -X POST -H "Authorization: Bearer $T" $S/api/v1/sessions/$SID/preview-li
 # 6. Publish, then poll until live (a build takes minutes; the Capp picks the image up within pollInterval, §5.1).
 P=$(curl -s -X POST -H "Authorization: Bearer $T" $A/todo/publish | sed 's/.*"id":"\([^"]*\)".*/\1/')                # 202, phase building
 watch -n 10 "curl -s -H 'Authorization: Bearer $T' $A/todo/publishes/$P"                                               # building → deploying → live
-# 7. Open https://todo-<ns>.<apps domain>: it redirects to studio's /app-login, which sends you back logged in (§8.12).
+# 7. Open https://todo-<ns>.<apps domain>: it redirects to the console's /app-login, which sends you back logged in (§8.12).
 # 8. End the session: the workspace Capp and its Secret are deleted.
 curl -s -X DELETE -H "Authorization: Bearer $T" $S/api/v1/sessions/$SID                                               # 204
 ```
@@ -890,6 +890,8 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | round ends `model_error` | the model endpoint failed, refused tool calls, or the stream broke | studio's log has the endpoint's answer; check §8.5 |
 | round ends `checks_failed` / `step_limit` | the model could not make the checks pass, or kept going | `round.failed` lists the failing check's output; rephrase the request, or raise `agent.maxSteps` or `agent.maxRoundDuration` (§8.7) |
 | event stream stops every 60 s or so | a proxy closes idle or buffered responses | the route settings of §8.8; the UI reconnects with `Last-Event-ID` |
+| the console shows no **Studio** section | the console's `studioUrl` is empty, or the selected cluster is not in studio's `clusters` | set `studioUrl` (§8.11); check `GET /api/v1/clusters` |
+| the browser console shows a CORS error for studio's URL | studio's `console.url` is not the console's exact origin (scheme, host and port) | fix `console.url`, or add the origin to `console.extraOrigins` (§8.11) |
 | publish answers 412 `PREREQUISITES_MISSING` | `studio-registry`, `studio-git` or the cfunc pool is missing in the namespace | `POST …/prerequisites/fix` (§6) |
 | publish answers 409 `MAIN_CONFLICT` | `main` was changed outside studio in a way that conflicts with the draft | start a session (it merges `main` into the draft) and let the agent resolve it |
 | publish answers 422 `INVALID_APP` | `spec.auth.enabled: false`, or `spec.service.env` sets `RCS_*` or `PORT` | fix `rcs-app.yaml` in a session and publish again |

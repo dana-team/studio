@@ -7,7 +7,7 @@ fail() { echo "check-helm: $*" >&2; exit 1; }
 count() { grep -c -- "$2" <<<"$1" || true; }
 
 [ -d "$chart" ] || fail "no chart at $chart"
-capp=(--set config.publicURL=https://studio.apps.example.com --set capp.hostname=studio.apps.example.com
+capp=(--set config.publicURL=https://studio.apps.example.com --set config.console.url=https://console.apps.example.com --set capp.hostname=studio.apps.example.com
   --set capp.nfs.server=nfs.example.com --set capp.nfs.path=/exports/studio)
 helm lint "$chart" "${capp[@]}" >/dev/null || fail "helm lint failed"
 
@@ -20,6 +20,10 @@ for v in STUDIO_MODEL_API_KEY STUDIO_GITLAB_TOKEN STUDIO_REGISTRY_PASSWORD STUDI
   grep -A4 -- "- name: $v\$" <<<"$out" | grep -q 'name: studio-secrets' || fail "$v must come from existingSecret studio-secrets"
 done
 grep -q 'publicURL: https://studio.apps.example.com' <<<"$out" || fail "config not rendered into the ConfigMap"
+grep -q 'url: https://console.apps.example.com' <<<"$out" || fail "config.console.url not rendered"
+if helm template studio "$chart" "${capp[@]}" --set config.console.url= >/dev/null 2>&1; then
+  fail "a render without config.console.url must fail"
+fi
 grep -q 'path: /var/lib/studio/studio.db' <<<"$out" || fail "store path must be on the NFS volume"
 grep -q 'maxReplicas: 1' <<<"$out" || fail "the Capp must have maxReplicas: 1"
 grep -q 'minReplicas: 1' <<<"$out" || fail "the Capp must not scale to zero"
@@ -65,9 +69,9 @@ node --test "$chart/files/jobs.test.mjs" >/dev/null || fail "jobs: node --test f
 if helm template studio "$chart" --set config.publicURL=x >/dev/null 2>&1; then
   fail "a render without capp.hostname and capp.nfs must fail"
 fi
-# The Capp's route is studio's only address: the UI, the API, /app-login and
-# the JWKS are all served there, so publicURL must name it.
-if helm template studio "$chart" --set config.publicURL=https://studio.example.com --set capp.hostname=studio.apps.example.com \
+# The Capp's route is studio's only address: the API and the JWKS are
+# served there, so publicURL must name it.
+if helm template studio "$chart" --set config.publicURL=https://studio.example.com --set config.console.url=https://console.apps.example.com --set capp.hostname=studio.apps.example.com \
   --set capp.nfs.server=nfs.example.com --set capp.nfs.path=/exports/studio >/dev/null 2>&1; then
   fail "a publicURL other than https://<capp.hostname> must fail"
 fi

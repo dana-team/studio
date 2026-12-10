@@ -8,7 +8,6 @@
   "workspaces": [
     "sdk",
     "workspace",
-    "web",
     "templates/*"
   ],
   "scripts": {

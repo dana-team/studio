@@ -1,10 +1,10 @@
 {{- $host := required "capp.hostname is required" .Values.capp.hostname }}
 {{- if ne (trimSuffix "/" (.Values.config.publicURL | toString)) (printf "https://%s" $host) }}
-{{- fail (printf "config.publicURL must be https://%s: the Capp's route serves studio's UI, API, /app-login and JWKS" $host) }}
+{{- fail (printf "config.publicURL must be https://%s: the Capp's route serves studio's API and JWKS" $host) }}
 {{- end }}
 # Studio runs as a Capp (container-app-operator). It never scales to zero and
 # never runs twice; its store is SQLite on NFS with journalMode delete. Its
-# route serves the web UI, the API, /app-login and the JWKS on one origin.
+# route serves the API and the JWKS; the UI is the RCS console's.
 apiVersion: rcs.dana.io/v1alpha1
 kind: Capp
 metadata:

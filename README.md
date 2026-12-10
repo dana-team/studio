@@ -12,12 +12,12 @@ Open-source, air-gap friendly app generation for the RCS stack. A user describes
 | `templates/` | App skeletons the model edits (`ts-react-hono`) |
 | `workspace/` | The live-preview workspace agent and its image |
 | `Dockerfile` | The studio API image: the binary plus the packed template |
-| `deploy/helm/studio/` | Helm chart: Deployment (default) or Capp, always one replica |
+| `deploy/helm/studio/` | Helm chart: studio as a Capp, always one replica |
 | `docs/deployment.md` | **Deployment guide**: every dependency, mirror list and configuration needed to run studio |
 | `docs/specs/` | Design spec |
 | `docs/plans/` | Implementation plans, with progress |
 
-The Go API is complete (plan 3): apps, editing sessions with a live preview, the coding agent, commits to GitLab and publishing. The web UI, the login broker for generated apps and background jobs arrive with plan 4.
+Studio is the Go API (apps, editing sessions with a live preview, the coding agent, commits to GitLab, publishing, the login broker for generated apps and background jobs). Its UI is the **Studio** section of the RCS console, in [capp-frontend](https://github.com/dana-team/capp-frontend) (`src/studio/`); see the deployment guide §8.11.
 
 ## Deploying
 

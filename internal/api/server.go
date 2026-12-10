@@ -58,6 +58,8 @@ type Server struct {
 func (srv *Server) CloseStreams() { srv.closeOnce.Do(func() { close(srv.streams) }) }
 
 // NewServer builds the engine with the health, identity and discovery routes.
+// GET /api/v1/clusters lists the clusters studio serves, so the console can
+// show its Studio section only for those.
 func NewServer(d Deps) *Server {
 	if d.Now == nil {
 		d.Now = time.Now
@@ -68,7 +70,9 @@ func NewServer(d Deps) *Server {
 	s := &server{d: d, identities: newCache[ports.Caller](identityTTL), namespaces: newCache[struct{}](namespaceTTL),
 		editors: newCache[struct{}](namespaceTTL)}
 	e := gin.New()
-	e.Use(gin.Recovery(), s.logErrors())
+	e.Use(gin.Recovery(), cors(d.Config.ConsoleOrigins()), s.logErrors())
+	// Studio serves no UI (the RCS console does): every other path is a 404.
+	e.NoRoute(apiNotFound)
 	e.GET("/healthz", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
 	e.GET("/readyz", func(c *gin.Context) {
 		if d.Store != nil {

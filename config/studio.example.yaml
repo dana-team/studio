@@ -5,9 +5,14 @@
 # See docs/deployment.md §8.
 
 listen: ":8080"                          # default :8080
-web:
-  dir: /opt/studio/web                   # the built web UI (image default); empty or missing: UI not served
 publicURL: https://studio.example.com    # required: studio's own URL (login broker issuer)
+
+# Studio has no UI of its own: the RCS console (capp-frontend) serves it in
+# its Studio section, calls this API from the browser, and is where app
+# users log in (<url>/app-login).
+console:
+  url: https://console.example.com       # required: the console's URL (an origin, no path)
+  extraOrigins: []                       # more origins allowed to call the API, e.g. http://localhost:3000
 
 cappBackend:
   url: https://capp-backend.example.com  # required

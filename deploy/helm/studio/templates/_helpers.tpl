@@ -23,6 +23,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{- define "studio.config" -}}
 {{- $cfg := deepCopy .Values.config -}}
 {{- $_ := required "config.publicURL is required" $cfg.publicURL -}}
+{{- $_ := required "config.console.url is required: the RCS console that serves studio's UI" $cfg.console.url -}}
 {{- $_ := set $cfg.store.options "journalMode" "delete" -}}
 {{ toYaml $cfg }}
 {{- end -}}

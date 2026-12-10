@@ -115,7 +115,6 @@ func run(path string, log *slog.Logger) error {
 	api.RegisterApps(srv, sessions)
 	api.RegisterSessions(srv, sessions)
 	api.RegisterPublish(srv, sessions)
-	api.RegisterLogin(srv)
 	if lb, ok := appAuth.(ports.LoginBroker); ok {
 		api.RegisterAppLogin(srv, sessions, lb)
 	}
@@ -127,7 +126,6 @@ func run(path string, log *slog.Logger) error {
 	} else {
 		log.Info("background jobs off: STUDIO_JOBS_TOKEN is not set")
 	}
-	api.RegisterWeb(srv, cfg.Web.Dir)
 	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second}
 	// Event streams close when shutdown starts, instead of holding it for its
 	// whole timeout; other requests (a publish, a session start) finish.

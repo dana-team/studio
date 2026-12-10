@@ -31,22 +31,24 @@ func init() {
 		if err != nil {
 			return nil, err
 		}
-		return New(d.Config.PublicURL, key, ttl), nil
+		return New(d.Config.PublicURL, d.Config.AppLoginURL(), key, ttl), nil
 	})
 }
 
 // Broker implements ports.AppAuthProvider and ports.LoginBroker.
 type Broker struct {
 	publicURL string
-	key       ed25519.PrivateKey
-	kid       string
-	ttl       time.Duration
-	jwks      []byte
+	// loginURL is the console's /app-login, where app users log in.
+	loginURL string
+	key      ed25519.PrivateKey
+	kid      string
+	ttl      time.Duration
+	jwks     []byte
 }
 
-func New(publicURL string, key ed25519.PrivateKey, ttl time.Duration) *Broker {
+func New(publicURL, loginURL string, key ed25519.PrivateKey, ttl time.Duration) *Broker {
 	pub := key.Public().(ed25519.PublicKey)
-	b := &Broker{publicURL: strings.TrimRight(publicURL, "/"), key: key, kid: keyID(pub), ttl: ttl}
+	b := &Broker{publicURL: strings.TrimRight(publicURL, "/"), loginURL: loginURL, key: key, kid: keyID(pub), ttl: ttl}
 	x, _ := json.Marshal(map[string]any{"keys": []map[string]string{{
 		"kty": "OKP", "crv": "Ed25519", "x": b64raw(pub), "kid": b.kid, "alg": "EdDSA", "use": "sig",
 	}}})
@@ -81,7 +83,7 @@ func (b *Broker) AppEnv(ports.RepoRef) []ports.EnvVar {
 	return []ports.EnvVar{
 		{Name: "RCS_AUTH_ISSUER", Value: b.publicURL},
 		{Name: "RCS_AUTH_JWKS_URL", Value: b.publicURL + "/.well-known/jwks.json"},
-		{Name: "RCS_AUTH_LOGIN_URL", Value: b.publicURL + "/app-login"},
+		{Name: "RCS_AUTH_LOGIN_URL", Value: b.loginURL},
 	}
 }
 
