@@ -110,14 +110,47 @@ func (s *server) knownCluster() gin.HandlerFunc {
 // caller read the namespace. Store data is never served on its own authority.
 func (s *server) namespaceAccess() gin.HandlerFunc {
 	return func(c *gin.Context) {
+		if err := s.checkNamespace(c, c.Param("cluster"), c.Param("namespace")); err != nil {
+			abortErr(c, err)
+			return
+		}
+		c.Next()
+	}
+}
+
+// checkNamespace asks capp-backend, as the caller, for the namespace.
+func (s *server) checkNamespace(c *gin.Context, cluster, ns string) error {
+	caller := CallerFrom(c)
+	k := key(caller.Token, cluster, ns)
+	if _, ok := s.namespaces.get(k, s.now()); ok {
+		return nil
+	}
+	if _, err := s.d.Backend.GetNamespace(c.Request.Context(), caller, cluster, ns); err != nil {
+		return err
+	}
+	s.namespaces.put(k, struct{}{}, s.now())
+	return nil
+}
+
+// editAccess lets a request through only when the caller can change the
+// namespace, before studio writes anything with its own credentials (git,
+// the Store). The probe is listing Secret names: every studio feature writes
+// Secrets as the user (workspace, runtime, credentials), and Kubernetes'
+// view role cannot list them.
+func (s *server) editAccess() gin.HandlerFunc {
+	return func(c *gin.Context) {
 		caller, cluster, ns := CallerFrom(c), c.Param("cluster"), c.Param("namespace")
 		k := key(caller.Token, cluster, ns)
-		if _, ok := s.namespaces.get(k, s.now()); !ok {
-			if _, err := s.d.Backend.GetNamespace(c.Request.Context(), caller, cluster, ns); err != nil {
+		if _, ok := s.editors.get(k, s.now()); !ok {
+			if _, err := s.d.Backend.SecretNames(c.Request.Context(), caller, cluster, ns); err != nil {
+				if cappbackend.IsForbidden(err) {
+					abort(c, http.StatusForbidden, "EDIT_FORBIDDEN", "you can read namespace "+ns+" but not change it; studio needs edit rights there")
+					return
+				}
 				abortErr(c, err)
 				return
 			}
-			s.namespaces.put(k, struct{}{}, s.now())
+			s.editors.put(k, struct{}{}, s.now())
 		}
 		c.Next()
 	}

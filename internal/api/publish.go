@@ -40,10 +40,10 @@ func RegisterPublish(srv *Server, svc *session.Service) {
 			c.JSON(http.StatusAccepted, toPublishJSON(p))
 		}
 	}
-	g.POST("/apps/:app/publish", start(func(c *gin.Context) (ports.Publish, error) {
+	g.POST("/apps/:app/publish", srv.s.editAccess(), start(func(c *gin.Context) (ports.Publish, error) {
 		return svc.Publish(c.Request.Context(), CallerFrom(c), appID(c))
 	}))
-	g.POST("/apps/:app/sync", start(func(c *gin.Context) (ports.Publish, error) {
+	g.POST("/apps/:app/sync", srv.s.editAccess(), start(func(c *gin.Context) (ports.Publish, error) {
 		return svc.Sync(c.Request.Context(), CallerFrom(c), appID(c))
 	}))
 	g.GET("/apps/:app/publishes", func(c *gin.Context) {

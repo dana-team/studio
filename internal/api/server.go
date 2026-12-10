@@ -28,6 +28,7 @@ type server struct {
 	d          Deps
 	identities *ttlCache[ports.Caller]
 	namespaces *ttlCache[struct{}]
+	editors    *ttlCache[struct{}]
 }
 
 func (s *server) now() time.Time { return s.d.Now() }
@@ -45,6 +46,8 @@ type Server struct {
 	// Namespace is /api/v1/clusters/:cluster/namespaces/:namespace, behind
 	// identity and namespace access.
 	Namespace *gin.RouterGroup
+
+	s *server
 }
 
 // NewServer builds the engine with the health, identity and discovery routes.
@@ -55,7 +58,8 @@ func NewServer(d Deps) *Server {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	s := &server{d: d, identities: newCache[ports.Caller](identityTTL), namespaces: newCache[struct{}](namespaceTTL)}
+	s := &server{d: d, identities: newCache[ports.Caller](identityTTL), namespaces: newCache[struct{}](namespaceTTL),
+		editors: newCache[struct{}](namespaceTTL)}
 	e := gin.New()
 	e.Use(gin.Recovery(), s.logErrors())
 	e.GET("/healthz", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
@@ -96,7 +100,7 @@ func NewServer(d Deps) *Server {
 	})
 	ns := cluster.Group("/namespaces/:namespace", s.namespaceAccess())
 
-	return &Server{Engine: e, API: v1, Namespace: ns}
+	return &Server{Engine: e, API: v1, Namespace: ns, s: s}
 }
 
 func (s *server) logErrors() gin.HandlerFunc {

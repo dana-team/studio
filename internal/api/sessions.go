@@ -32,8 +32,20 @@ type roundJSON struct {
 // RegisterSessions adds /api/v1/sessions/:id routes. Each answers 404 unless
 // the caller owns the session.
 func RegisterSessions(srv *Server, svc *session.Service) {
-	g := srv.API.Group("/sessions/:id")
 	id := func(c *gin.Context) string { return c.Param("id") }
+	// The caller must own the session and still be able to read its app's
+	// namespace: a session gives no access its owner has since lost.
+	g := srv.API.Group("/sessions/:id", func(c *gin.Context) {
+		app, err := svc.SessionApp(c.Request.Context(), CallerFrom(c), id(c))
+		if err == nil {
+			err = srv.s.checkNamespace(c, app.Cluster, app.Namespace)
+		}
+		if err != nil {
+			abortErr(c, err)
+			return
+		}
+		c.Next()
+	})
 	g.GET("", func(c *gin.Context) {
 		s, err := svc.GetSession(c.Request.Context(), CallerFrom(c), id(c))
 		if err != nil {

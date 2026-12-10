@@ -67,7 +67,7 @@ func RegisterApps(srv *Server, svc *session.Service) {
 		}
 		c.JSON(http.StatusOK, gin.H{"items": items})
 	})
-	g.POST("/apps", func(c *gin.Context) {
+	g.POST("/apps", srv.s.editAccess(), func(c *gin.Context) {
 		var body struct {
 			Name string `json:"name"`
 		}
@@ -93,7 +93,7 @@ func RegisterApps(srv *Server, svc *session.Service) {
 		}
 		c.JSON(http.StatusOK, toAppJSON(a))
 	})
-	g.POST("/apps/:app/sessions", func(c *gin.Context) {
+	g.POST("/apps/:app/sessions", srv.s.editAccess(), func(c *gin.Context) {
 		s, reattached, err := svc.StartSession(c.Request.Context(), CallerFrom(c), appID(c))
 		if err != nil {
 			abortErr(c, err)

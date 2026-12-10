@@ -485,16 +485,24 @@ func (s *Service) File(ctx context.Context, c ports.Caller, id, path string) ([]
 	return b, nil
 }
 
+// sessionTree is an active session's tree. An ended session is refused: it
+// would read the live draft branch with studio's own credentials.
 func (s *Service) sessionTree(ctx context.Context, c ports.Caller, id string) (ports.FileTree, error) {
-	sess, err := s.owned(ctx, c, id)
-	if err != nil {
-		return nil, err
-	}
-	app, err := s.d.Store.GetApp(ctx, sess.AppID)
+	sess, app, err := s.active(ctx, c, id)
 	if err != nil {
 		return nil, err
 	}
 	return s.draftTree(ctx, sess, app)
+}
+
+// SessionApp returns the app of the caller's session, for the API's
+// namespace access check.
+func (s *Service) SessionApp(ctx context.Context, c ports.Caller, id string) (ports.App, error) {
+	sess, err := s.owned(ctx, c, id)
+	if err != nil {
+		return ports.App{}, err
+	}
+	return s.d.Store.GetApp(ctx, sess.AppID)
 }
 
 // startLogs forwards the workspace's dev-server log lines as transient

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,6 +24,8 @@ import (
 )
 
 type sessionEnv struct {
+	backend *fakeBackend
+	clock   *testClock
 	srv     *Server
 	svc     *session.Service
 	store   ports.Store
@@ -56,12 +59,22 @@ func newSessionEnv(t *testing.T) *sessionEnv {
 	svc := session.New(session.Deps{Config: cfg, Store: st, Git: portstest.NewGit(), Access: &portstest.AccessSync{}, Template: portstest.Template{},
 		Preview: portstest.NewPreview(), Model: model, Builder: builder, Runtime: &portstest.Runtime{}, Credentials: portstest.Credentials{}, Prereqs: okPrereqs{}})
 	t.Cleanup(svc.Close)
-	srv := NewServer(Deps{Config: cfg, Backend: cappbackend.New(f.srv.URL, f.srv.Client()), Store: st})
+	clock := &testClock{t: time.Now()}
+	srv := NewServer(Deps{Config: cfg, Backend: cappbackend.New(f.srv.URL, f.srv.Client()), Store: st, Now: clock.now})
 	RegisterApps(srv, svc)
 	RegisterSessions(srv, svc)
 	RegisterPublish(srv, svc)
-	return &sessionEnv{srv: srv, svc: svc, store: st, model: model, builder: builder}
+	return &sessionEnv{backend: f, clock: clock, srv: srv, svc: svc, store: st, model: model, builder: builder}
 }
+
+// testClock is the API's clock; advancing it expires the access caches.
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
+
+func (c *testClock) now() time.Time          { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *testClock) advance(d time.Duration) { c.mu.Lock(); c.t = c.t.Add(d); c.mu.Unlock() }
 
 func doJSON(e http.Handler, method, path, token, body string) (int, map[string]any) {
 	// A stream that should have been refused ends after the timeout with 200.
@@ -273,4 +286,59 @@ func TestEvents_LiveAfterReplay(t *testing.T) {
 		t.Fatalf("live events %+v", got[len(all):])
 	}
 	se.svc.Close()
+}
+
+// A user who lost access to the namespace cannot use their old session.
+func TestSessionRoutes_LostNamespaceAccess403(t *testing.T) {
+	se := newSessionEnv(t)
+	id := se.startSession(t)
+	se.backend.revoked.Store("t-alice", true)
+	se.clock.advance(time.Minute)
+	for _, p := range []string{"", "/files", "/files/rcs-app.yaml", "/events"} {
+		if code, body := doJSON(se.srv, "GET", "/api/v1/sessions/"+id+p, "t-alice", ""); code != 403 {
+			t.Errorf("GET %s after losing access: %d %v", p, code, body)
+		}
+	}
+	if code, body := doJSON(se.srv, "POST", "/api/v1/sessions/"+id+"/messages", "t-alice", `{"text":"hi"}`); code != 403 {
+		t.Errorf("message after losing access: %d %v", code, body)
+	}
+}
+
+// An ended session no longer reads the live draft.
+func TestSessionRoutes_EndedSessionFiles409(t *testing.T) {
+	se := newSessionEnv(t)
+	id := se.startSession(t)
+	if code, _ := doJSON(se.srv, "DELETE", "/api/v1/sessions/"+id, "t-alice", ""); code != 204 {
+		t.Fatalf("end %d", code)
+	}
+	for _, p := range []string{"/files", "/files/rcs-app.yaml"} {
+		if code, body := doJSON(se.srv, "GET", "/api/v1/sessions/"+id+p, "t-alice", ""); code != 409 || errCode(body) != "SESSION_NOT_ACTIVE" {
+			t.Errorf("GET %s of an ended session: %d %v", p, code, body)
+		}
+	}
+}
+
+// Reading a namespace is not enough to make studio write: creating an app,
+// starting a session and publishing need edit rights (spec anti-goal: studio
+// never has more rights than the user).
+func TestMutatingRoutes_ViewerForbidden(t *testing.T) {
+	se := newSessionEnv(t)
+	se.startSession(t)
+	base := "/api/v1/clusters/c1/namespaces/ns1/apps"
+	if code, body := doJSON(se.srv, "GET", base, "t-viewer", ""); code != 200 {
+		t.Fatalf("viewer list %d %v", code, body)
+	}
+	for _, r := range []struct{ path, body string }{
+		{base, `{"name":"other"}`},
+		{base + "/shop/sessions", ""},
+		{base + "/shop/publish", ""},
+		{base + "/shop/sync", ""},
+	} {
+		if code, body := doJSON(se.srv, "POST", r.path, "t-viewer", r.body); code != 403 || errCode(body) != "EDIT_FORBIDDEN" {
+			t.Errorf("viewer POST %s: %d %v", r.path, code, body)
+		}
+	}
+	if apps, _ := se.store.ListApps(context.Background(), "c1", "ns1"); len(apps) != 1 {
+		t.Fatalf("viewer created an app: %v", apps)
+	}
 }

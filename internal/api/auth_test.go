@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
@@ -19,7 +20,9 @@ import (
 type fakeBackend struct {
 	whoami    atomic.Int32
 	namespace atomic.Int32
-	srv       *httptest.Server
+	// revoked holds tokens whose namespace access was taken away.
+	revoked sync.Map
+	srv     *httptest.Server
 }
 
 func newFakeBackend(t *testing.T) *fakeBackend {
@@ -35,6 +38,8 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 				io.WriteString(w, `{"username":"alice","groups":["team-a"]}`)
 			case "t-bob":
 				io.WriteString(w, `{"username":"bob","groups":["team-b"]}`)
+			case "t-viewer":
+				io.WriteString(w, `{"username":"vera","groups":["viewers"]}`)
 			case "t-passthrough":
 				w.WriteHeader(501)
 				io.WriteString(w, `{"error":{"code":"NOT_SUPPORTED","message":"whoami is not supported"}}`)
@@ -44,8 +49,21 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 			}
 		case r.URL.Path == "/api/v1/clusters/c1/namespaces":
 			io.WriteString(w, `{"items":[{"name":"ns1","status":"Active","canEdit":false}],"total":1}`)
+		case strings.HasPrefix(r.URL.Path, "/api/v1/clusters/c1/namespaces/") && strings.HasSuffix(r.URL.Path, "/secrets/names"):
+			// Listing Secrets needs edit rights: a viewer is refused.
+			if token == "t-viewer" {
+				w.WriteHeader(403)
+				io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"vera cannot list secrets"}}`)
+				return
+			}
+			io.WriteString(w, `{"items":[]}`)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/clusters/c1/namespaces/"):
 			f.namespace.Add(1)
+			if _, gone := f.revoked.Load(token); gone {
+				w.WriteHeader(403)
+				io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"no access"}}`)
+				return
+			}
 			if strings.HasSuffix(r.URL.Path, "/secret-ns") {
 				w.WriteHeader(403)
 				io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"alice cannot read secret-ns"}}`)
