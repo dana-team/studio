@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/dana-team/capp-backend/pkg/api/capps"
 	"github.com/dana-team/capp-backend/pkg/api/cfunc"
@@ -61,7 +62,9 @@ func (c *Client) do(ctx context.Context, token, method, p string, in, out any) e
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+token)
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	req.Header.Set("Accept", "application/json")
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
@@ -118,6 +121,26 @@ func (c *Client) WhoAmI(ctx context.Context, token string) (WhoAmIResponse, erro
 		return who, errors.New("capp-backend whoami returned no username")
 	}
 	return who, err
+}
+
+// TokenPair is capp-backend's login answer, without the refresh token
+// (studio never refreshes: the user logs in again).
+type TokenPair struct {
+	AccessToken string    `json:"accessToken"`
+	ExpiresAt   time.Time `json:"expiresAt"`
+}
+
+// PasswordLogin is capp-backend's own login (openshift and ldap modes).
+func (c *Client) PasswordLogin(ctx context.Context, username, password string) (TokenPair, error) {
+	return send[TokenPair](ctx, c, "", http.MethodPost, path("auth", "login"), map[string]string{"username": username, "password": password})
+}
+
+// AuthMode is capp-backend's auth mode (openshift, ldap, passthrough, ...).
+func (c *Client) AuthMode(ctx context.Context) (string, error) {
+	r, err := get[struct {
+		Mode string `json:"mode"`
+	}](ctx, c, "", path("auth", "mode"))
+	return r.Mode, err
 }
 
 // ── namespaces ──

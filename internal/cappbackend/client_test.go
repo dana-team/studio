@@ -141,3 +141,29 @@ func TestClient_EveryRoute(t *testing.T) {
 		}
 	}
 }
+
+func TestClient_PasswordLogin(t *testing.T) {
+	c, rec := server(t, 200, `{"accessToken":"a1","refreshToken":"r1","expiresAt":"2026-12-10T12:00:00Z"}`)
+	tp, err := c.PasswordLogin(ctx, "alice", "pw")
+	if err != nil || tp.AccessToken != "a1" || tp.ExpiresAt.Hour() != 12 {
+		t.Fatalf("got %+v %v", tp, err)
+	}
+	if rec.method != "POST" || rec.path != "/api/v1/auth/login" || rec.auth != "" || rec.body["username"] != "alice" || rec.body["password"] != "pw" {
+		t.Fatalf("request: %+v", rec)
+	}
+}
+
+func TestClient_PasswordLoginRefused(t *testing.T) {
+	c, _ := server(t, 401, `{"error":{"code":"UNAUTHORIZED","message":"invalid credentials"}}`)
+	if _, err := c.PasswordLogin(ctx, "alice", "bad"); !IsUnauthorized(err) {
+		t.Fatalf("err %v", err)
+	}
+}
+
+func TestClient_AuthMode(t *testing.T) {
+	c, rec := server(t, 200, `{"mode":"ldap"}`)
+	mode, err := c.AuthMode(ctx)
+	if err != nil || mode != "ldap" || rec.path != "/api/v1/auth/mode" || rec.auth != "" {
+		t.Fatalf("%q %v %+v", mode, err, rec)
+	}
+}
