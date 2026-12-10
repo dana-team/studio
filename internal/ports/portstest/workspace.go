@@ -71,6 +71,8 @@ type Agent struct {
 	Results   map[string][]ports.ExecResult
 	LogLines  []string
 	LinkCount int
+	// PutFileErr, when set, fails every PutFile.
+	PutFileErr error
 }
 
 func NewAgent() *Agent {
@@ -88,6 +90,9 @@ func (a *Agent) PutTree(ctx context.Context, t ports.FileTree) error {
 func (a *Agent) PutFile(ctx context.Context, p string, data []byte) error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.PutFileErr != nil {
+		return a.PutFileErr
+	}
 	a.Files[p] = data
 	return nil
 }

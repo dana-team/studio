@@ -187,3 +187,24 @@ func hasEvent(h *harness, typ string) bool {
 	}
 	return false
 }
+
+// A path that would turn a file into a directory, or a directory into a
+// file, is a tool error: git cannot hold both and the workspace refuses it.
+func TestWriteFile_FileDirectoryCollision(t *testing.T) {
+	for _, p := range []string{"web", "web/app.tsx/x", "package.json/x"} {
+		h := newHarness(t,
+			calls(call("write_file", map[string]string{"path": p, "content": "x"})),
+			calls(call("finish", map[string]string{"summary": "done"})),
+		)
+		if _, err := h.run("go"); err != nil {
+			t.Fatalf("%s: run: %v", p, err)
+		}
+		res := h.model.toolResults(1)
+		if len(res) != 1 || !strings.HasPrefix(res[0], `{"error":`) {
+			t.Fatalf("%s: tool result %q, want an error", p, res)
+		}
+		if len(h.files.writes) != 0 || len(h.ws.puts) != 0 {
+			t.Fatalf("%s: written: files %v agent %v", p, h.files.writes, h.ws.puts)
+		}
+	}
+}

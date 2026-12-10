@@ -102,6 +102,20 @@ func (s *Service) endOrphans(ctx context.Context, sessionID string) error {
 	return nil
 }
 
+// previousUncommitted reports that round n-1 ended without a commit.
+func (s *Service) previousUncommitted(ctx context.Context, sessionID string, n int) bool {
+	rounds, err := s.d.Store.ListRounds(ctx, sessionID)
+	if err != nil {
+		return true
+	}
+	for _, r := range rounds {
+		if r.N == n-1 {
+			return r.Status != ports.RoundCommitted
+		}
+	}
+	return false
+}
+
 // roundResult is what runRound did.
 type roundResult struct {
 	summary string
@@ -134,10 +148,12 @@ func (s *Service) runRound(ctx context.Context, c ports.Caller, sessionID string
 	if err != nil {
 		return roundResult{err: err}
 	}
-	// A workspace that lost its files (a restarted pod) gets the tree again (spec D6).
+	// A workspace that lost its files (a restarted pod) gets the tree again
+	// (spec D6), and so does one after a round that did not commit: its
+	// kept edits may not all have reached the workspace.
 	if listed, err := wsAgent.ListFiles(ctx); err != nil {
 		return roundResult{err: fmt.Errorf("%w: %w", agent.ErrWorkspace, err)}
-	} else if !slices.Contains(listed, "rcs-app.yaml") {
+	} else if !slices.Contains(listed, "rcs-app.yaml") || s.previousUncommitted(ctx, sessionID, r.N) {
 		if err := wsAgent.PutTree(ctx, tree); err != nil {
 			return roundResult{err: fmt.Errorf("%w: %w", agent.ErrWorkspace, err)}
 		}

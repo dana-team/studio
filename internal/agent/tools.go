@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path"
 	"slices"
 	"strings"
 
@@ -157,10 +158,29 @@ func (rn *runner) writeFile(ctx context.Context, p string, data []byte) (string,
 	if err != nil {
 		return "", err
 	}
+	if err := collision(rn.files.Tree(), p); err != nil {
+		return "", err
+	}
 	if err := rn.put(ctx, p, data); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("wrote %s (%d bytes)", p, len(data)), nil
+}
+
+// collision refuses a path that is a directory of the tree, or lies under
+// one of its files: a tree cannot hold both, and the workspace refuses it.
+func collision(tree ports.FileTree, p string) error {
+	for dir := path.Dir(p); dir != "."; dir = path.Dir(dir) {
+		if _, ok := tree[dir]; ok {
+			return bad("%s is a file, so %s cannot be written under it; delete it first", dir, p)
+		}
+	}
+	for q := range tree {
+		if strings.HasPrefix(q, p+"/") {
+			return bad("%s is a directory (it holds %s); write a file inside it", p, q)
+		}
+	}
+	return nil
 }
 
 // put writes an already checked file to the session and the workspace.

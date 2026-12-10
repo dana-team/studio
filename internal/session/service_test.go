@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"maps"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -552,5 +553,35 @@ func TestSubscribe_ReplayThenLive(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
+	}
+}
+
+// After a round that failed on the workspace, the next round uploads the
+// whole tree again: the kept edits may never have reached the workspace,
+// and checks must run on the tree that is committed.
+func TestRound_AfterWorkspaceErrorTreeReuploaded(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	ag := e.preview.AgentFor(ref("shop"))
+	ag.PutFileErr = errors.New("connection reset")
+	e.model.Add(portstest.Write("web/X.tsx", "x"))
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "add X"); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.waitRound(t, s.ID, 1); r.Status != ports.RoundFailed || r.Reason != "workspace_error" {
+		t.Fatalf("round 1 %+v", r)
+	}
+	ag.PutFileErr = nil
+	before := ag.PutTrees
+	e.model.Add(portstest.Finish("Added X."))
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "finish it"); err != nil {
+		t.Fatal(err)
+	}
+	if r := e.waitRound(t, s.ID, 2); r.Status != ports.RoundCommitted {
+		t.Fatalf("round 2 %+v", r)
+	}
+	if ag.PutTrees != before+1 || string(ag.Files["web/X.tsx"]) != "x" {
+		t.Fatalf("tree not re-uploaded: puts %d → %d, files %v", before, ag.PutTrees, slices.Sorted(maps.Keys(ag.Files)))
 	}
 }
