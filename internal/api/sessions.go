@@ -125,7 +125,7 @@ func RegisterSessions(srv *Server, svc *session.Service) {
 		}
 		c.JSON(http.StatusOK, gin.H{"url": u})
 	})
-	g.GET("/events", func(c *gin.Context) { streamEvents(c, svc) })
+	g.GET("/events", func(c *gin.Context) { streamEvents(c, svc, srv.streams) })
 }
 
 // eventJSON is one SSE data line.
@@ -138,7 +138,7 @@ type eventJSON struct {
 
 // streamEvents serves the session's events as SSE: persisted events carry
 // "id: <seq>"; a client resumes with Last-Event-ID or ?after=.
-func streamEvents(c *gin.Context, svc *session.Service) {
+func streamEvents(c *gin.Context, svc *session.Service, closed <-chan struct{}) {
 	after := int64(0)
 	for _, v := range []string{c.GetHeader("Last-Event-ID"), c.Query("after")} {
 		if v == "" {
@@ -181,6 +181,8 @@ func streamEvents(c *gin.Context, svc *session.Service) {
 				return
 			}
 			w.Flush()
+		case <-closed:
+			return
 		case <-c.Request.Context().Done():
 			return
 		}

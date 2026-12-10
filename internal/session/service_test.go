@@ -658,3 +658,23 @@ func TestSendMessage_LeaseHeldElsewhere(t *testing.T) {
 		t.Fatalf("message without the lease: %v", err)
 	}
 }
+
+// Right after taking over from another studio process, rounds wait until
+// that process has stopped its own.
+func TestSendMessage_DuringTakeoverGrace503(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.svc.d.RoundsFrom = e.now.Add(time.Minute)
+	_, err := e.svc.SendMessage(ctx, alice, s.ID, "hi")
+	var se *Error
+	if !errors.As(err, &se) || se.Status != 503 {
+		t.Fatalf("during grace: %v", err)
+	}
+	e.advance(2 * time.Minute)
+	e.model.Add(portstest.Finish("ok"))
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "hi"); err != nil {
+		t.Fatalf("after grace: %v", err)
+	}
+	e.waitRound(t, s.ID, 1)
+}

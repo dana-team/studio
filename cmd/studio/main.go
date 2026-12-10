@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -19,6 +18,7 @@ import (
 	"github.com/dana-team/studio/internal/api"
 	"github.com/dana-team/studio/internal/cappbackend"
 	"github.com/dana-team/studio/internal/config"
+	"github.com/dana-team/studio/internal/instance"
 	"github.com/dana-team/studio/internal/ports"
 	"github.com/dana-team/studio/internal/prereq"
 	"github.com/dana-team/studio/internal/registry"
@@ -89,9 +89,19 @@ func run(path string, log *slog.Logger) error {
 		return err
 	}
 	prereqs := prereq.New(deps.Backend, creds, cfg)
+	// This process now owns the Store; one that held it (a Knative revision
+	// still draining, or a crash) gets time to stop its rounds.
+	inst, err := instance.Claim(context.Background(), store)
+	if err != nil {
+		return fmt.Errorf("claiming the store: %w", err)
+	}
+	if g := inst.Grace(); g > 0 {
+		log.Warn("another studio process held the store; holding back rounds", "for", g.String())
+	}
 	sessions := session.New(session.Deps{
 		Config: cfg, Store: store, Git: git, Access: access, Template: tpl, Preview: preview, Model: model,
 		Builder: builder, Runtime: runtime, Credentials: creds, Prereqs: prereqs, Log: log,
+		RoundsFrom: time.Now().Add(inst.Grace()),
 	})
 
 	gin.SetMode(gin.ReleaseMode)
@@ -100,15 +110,17 @@ func run(path string, log *slog.Logger) error {
 	api.RegisterApps(srv, sessions)
 	api.RegisterSessions(srv, sessions)
 	api.RegisterPublish(srv, sessions)
-	// Request contexts end when shutdown starts, so event streams close
-	// instead of holding the shutdown for its whole timeout.
-	baseCtx, endRequests := context.WithCancel(context.Background())
-	defer endRequests()
-	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second,
-		BaseContext: func(net.Listener) context.Context { return baseCtx }}
+	httpSrv := &http.Server{Addr: cfg.Listen, Handler: srv, ReadHeaderTimeout: 10 * time.Second}
+	// Event streams close when shutdown starts, instead of holding it for its
+	// whole timeout; other requests (a publish, a session start) finish.
+	httpSrv.RegisterOnShutdown(srv.CloseStreams)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go inst.Watch(ctx, 5*time.Second, func() {
+		log.Warn("a newer studio process claimed the store; shutting down")
+		stop()
+	})
 	errc := make(chan error, 1)
 	go func() { errc <- httpSrv.ListenAndServe() }()
 	log.Info("studio listening", "addr", cfg.Listen)
@@ -120,10 +132,12 @@ func run(path string, log *slog.Logger) error {
 	log.Info("shutting down")
 	shutdown, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	endRequests()
 	err = httpSrv.Shutdown(shutdown)
 	// Running rounds end as cancelled; their edits stay in the overlay.
 	sessions.Close()
+	if rerr := inst.Release(context.Background()); rerr != nil {
+		log.Error("releasing the store", "error", rerr)
+	}
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

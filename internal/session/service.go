@@ -72,6 +72,9 @@ type Deps struct {
 	Prereqs     Prereqs
 	Log         *slog.Logger
 	Now         func() time.Time
+	// RoundsFrom holds back rounds until then: another studio process may
+	// still be stopping its own (internal/instance).
+	RoundsFrom time.Time
 }
 
 // Service implements apps and sessions.

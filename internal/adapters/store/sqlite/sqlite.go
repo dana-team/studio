@@ -262,6 +262,37 @@ func (s *Store) AcquireLock(ctx context.Context, appID, sessionID, owner string,
 	return l, true, tx.Commit()
 }
 
+// ClaimInstance makes holder the studio process that owns the Store and
+// returns the one that held it ("" when it was released).
+func (s *Store) ClaimInstance(ctx context.Context, holder string) (string, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	var prev string
+	if err := tx.QueryRowContext(ctx, `SELECT holder FROM instance WHERE id = 1`).Scan(&prev); err != nil {
+		return "", err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE instance SET holder = ? WHERE id = 1`, holder); err != nil {
+		return "", err
+	}
+	return prev, tx.Commit()
+}
+
+// ReleaseInstance frees the Store when holder still owns it.
+func (s *Store) ReleaseInstance(ctx context.Context, holder string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE instance SET holder = '' WHERE id = 1 AND holder = ?`, holder)
+	return err
+}
+
+// InstanceHolder is the studio process that owns the Store.
+func (s *Store) InstanceHolder(ctx context.Context) (string, error) {
+	var h string
+	err := s.db.QueryRowContext(ctx, `SELECT holder FROM instance WHERE id = 1`).Scan(&h)
+	return h, err
+}
+
 func (s *Store) ReleaseLock(ctx context.Context, appID, sessionID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM locks WHERE app_id = ? AND session_id = ?`, appID, sessionID)
 	return err

@@ -561,7 +561,7 @@ These have no options; they decide how studio must be exposed and run.
   - allow idle reads of at least 60 s (ingress-nginx: `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"`; an OpenShift Route: `haproxy.router.openshift.io/timeout: 1h`).
 
   A dropped stream resumes from `Last-Event-ID`, so a timeout costs a reconnect, not events.
-- **Restarts:** on SIGTERM studio closes event streams, cancels running rounds (they end `cancelled`, with their edits kept) and exits within 30 s; set `terminationGracePeriodSeconds` to at least 40. A workspace is not deleted on restart, and its session continues after it.
+- **Restarts:** on SIGTERM studio closes event streams, lets other requests in flight finish, cancels running rounds (they end `cancelled`, with their edits kept) and exits within 30 s; set `terminationGracePeriodSeconds` to at least 40. A workspace is not deleted on restart, and its session continues after it.
 - **Workspaces of abandoned sessions:** a session whose tab was closed keeps its workspace until its owner ends it, or another user takes the app over and ends it. Studio cannot delete it on its own: that needs the user's token. To free their quota, delete abandoned ones by hand with `kubectl delete capp studio-ws-<app> -n <namespace>`. Studio recreates the workspace when the app is opened again.
 
 ### 8.9 Publishing: image (`builder`, driver `imagebuild`), app (`runtime`, driver `capp`), login (`appAuth`, driver `broker`)
@@ -680,7 +680,7 @@ kubectl -n rcs-studio rollout status deploy/studio
 What it creates:
 
 - in Deployment mode: a Deployment (one replica, `Recreate`, `terminationGracePeriodSeconds: 40`, read-only root filesystem, UID 65532), a Service on port 80, a PVC and an optional Ingress (its default annotations turn off buffering and raise the read timeout for the event stream);
-- in Capp mode (`deployAs: Capp`): a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by UID 65532, and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`.
+- in Capp mode (`deployAs: Capp`): a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by UID 65532, and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`. **Upgrades in Capp mode:** Knative starts the new revision before the old one stops, so for a moment two studio processes share the store. The newest one claims it at startup; the older one notices within 5 seconds and shuts down (`a newer studio process claimed the store`), and the newer one holds back new rounds for 40 seconds (`STARTING`, 503) so the older one can stop its own. NFS locking must work (§5.4) for that overlap to be safe.
 
 **Network egress from the studio pod:** capp-backend, GitLab (API and git over HTTPS), the model endpoint, and every `workspaceHostname` (studio calls the workspace agent through the ingress). Studio does not reach the registry or the npm mirror at runtime.
 

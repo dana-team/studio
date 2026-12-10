@@ -6,6 +6,7 @@ package api
 import (
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -47,8 +48,14 @@ type Server struct {
 	// identity and namespace access.
 	Namespace *gin.RouterGroup
 
-	s *server
+	s         *server
+	streams   chan struct{}
+	closeOnce sync.Once
 }
+
+// CloseStreams ends every event stream (clients reconnect with
+// Last-Event-ID), so shutdown need not cancel the other requests.
+func (srv *Server) CloseStreams() { srv.closeOnce.Do(func() { close(srv.streams) }) }
 
 // NewServer builds the engine with the health, identity and discovery routes.
 func NewServer(d Deps) *Server {
@@ -100,7 +107,7 @@ func NewServer(d Deps) *Server {
 	})
 	ns := cluster.Group("/namespaces/:namespace", s.namespaceAccess())
 
-	return &Server{Engine: e, API: v1, Namespace: ns, s: s}
+	return &Server{Engine: e, API: v1, Namespace: ns, s: s, streams: make(chan struct{})}
 }
 
 func (s *server) logErrors() gin.HandlerFunc {

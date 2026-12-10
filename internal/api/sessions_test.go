@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -340,5 +341,28 @@ func TestMutatingRoutes_ViewerForbidden(t *testing.T) {
 	}
 	if apps, _ := se.store.ListApps(context.Background(), "c1", "ns1"); len(apps) != 1 {
 		t.Fatalf("viewer created an app: %v", apps)
+	}
+}
+
+// Shutdown closes event streams without cancelling other requests.
+func TestEvents_CloseStreamsEndsStream(t *testing.T) {
+	se := newSessionEnv(t)
+	id := se.startSession(t)
+	ts := httptest.NewServer(se.srv)
+	defer ts.Close()
+	req, _ := http.NewRequest("GET", ts.URL+"/api/v1/sessions/"+id+"/events", nil)
+	req.Header.Set("Authorization", "Bearer t-alice")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	done := make(chan struct{})
+	go func() { io.Copy(io.Discard, resp.Body); close(done) }()
+	se.srv.CloseStreams()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("stream still open after CloseStreams")
 	}
 }

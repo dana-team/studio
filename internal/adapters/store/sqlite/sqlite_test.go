@@ -227,3 +227,25 @@ func TestUpdateSession_NeverRevivesEnded(t *testing.T) {
 		t.Fatalf("missing: %v", err)
 	}
 }
+
+// The newest instance holds the Store; a release frees it only for its holder.
+func TestInstanceClaim(t *testing.T) {
+	s, _ := open(t)
+	if prev, err := s.ClaimInstance(ctx, "a"); err != nil || prev != "" {
+		t.Fatalf("first claim: %q %v", prev, err)
+	}
+	if prev, err := s.ClaimInstance(ctx, "b"); err != nil || prev != "a" {
+		t.Fatalf("second claim: %q %v", prev, err)
+	}
+	if h, _ := s.InstanceHolder(ctx); h != "b" {
+		t.Fatalf("holder %q", h)
+	}
+	s.ReleaseInstance(ctx, "a") // no longer the holder: nothing changes
+	if h, _ := s.InstanceHolder(ctx); h != "b" {
+		t.Fatalf("holder after a stale release %q", h)
+	}
+	s.ReleaseInstance(ctx, "b")
+	if prev, _ := s.ClaimInstance(ctx, "c"); prev != "" {
+		t.Fatalf("claim after release: previous %q", prev)
+	}
+}

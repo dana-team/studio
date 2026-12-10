@@ -149,6 +149,11 @@ type Store interface {
 	GetPublish(ctx context.Context, id string) (Publish, error)
 	ListPublishes(ctx context.Context, appID string) ([]Publish, error)
 
+	// ClaimInstance, ReleaseInstance and InstanceHolder record which studio
+	// process owns the Store (internal/instance).
+	ClaimInstance(ctx context.Context, holder string) (previous string, err error)
+	ReleaseInstance(ctx context.Context, holder string) error
+	InstanceHolder(ctx context.Context) (string, error)
 	Ping(ctx context.Context) error
 	Close() error
 }

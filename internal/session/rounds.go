@@ -65,6 +65,10 @@ func (s *Service) startRound(c ports.Caller, sess ports.Session, request string)
 		s.mu.Unlock()
 		return 0, userErr(http.StatusServiceUnavailable, "SHUTTING_DOWN", "studio is restarting; send the message again in a moment")
 	}
+	if s.d.Now().Before(s.d.RoundsFrom) {
+		s.mu.Unlock()
+		return 0, userErr(http.StatusServiceUnavailable, "STARTING", "studio has just restarted; send the message again in a moment")
+	}
 	r, err := s.d.Store.StartRound(ctx, sess.ID, request)
 	if errors.Is(err, ports.ErrRoundRunning) && s.running[sess.ID] == nil {
 		// A round left running by an earlier studio process: end it, then retry.

@@ -27,4 +27,7 @@ var migrations = []string{
 		id TEXT PRIMARY KEY, app_id TEXT NOT NULL, kind TEXT NOT NULL, commit_sha TEXT NOT NULL, phase TEXT NOT NULL,
 		message TEXT NOT NULL, started_by TEXT NOT NULL, started_at TEXT NOT NULL, updated_at TEXT NOT NULL);
 	CREATE INDEX publishes_app ON publishes(app_id, started_at);`,
+	// 2: the studio process that holds the Store (instance.Claim).
+	`CREATE TABLE instance (id INTEGER PRIMARY KEY CHECK (id = 1), holder TEXT NOT NULL);
+	INSERT INTO instance VALUES (1, '');`,
 }
