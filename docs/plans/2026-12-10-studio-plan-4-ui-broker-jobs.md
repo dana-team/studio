@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–8 done.** The chart is Capp-only (user decision 2026-12-10). **Next:** the web UI mock backend (added by the user, ledgered), then **Task 9** (the jobs as a cron cfunc function). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–9 done**, plus the web mock backend (added by the user). The chart is Capp-only (user decision 2026-12-10). **Next: Task 10.** Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -334,7 +334,7 @@
 - [x] **Step 5: Verify:** `make test-go vet fmt-check`. Expected: PASS.
 - [x] **Step 6: Commit:** `feat(jobs): workspace cleanup, access sync and publish tracking with studio's service credential`
 
-### Task 9: The jobs as a cron cfunc function (chart)
+### Task 9: The jobs as a cron cfunc function (chart) ✅
 
 **Files:**
 - Create: `deploy/helm/studio/files/jobs.js`, `deploy/helm/studio/files/jobs.test.mjs` (run with `node --test`), `deploy/helm/studio/templates/jobs.yaml`, `deploy/helm/studio/templates/jobs-rbac.yaml`
@@ -366,21 +366,21 @@
   - and **no HTTPTrigger**, so the function is not reachable from outside.
 - **`jobs-rbac.yaml`:** ServiceAccount `studio-jobs`; a `kubernetes.io/service-account-token` Secret `studio-jobs-sa-token` (studio's `STUDIO_SERVICE_TOKEN`); ClusterRole `studio-jobs` with the §8.13 verbs; a ClusterRoleBinding.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `jobs.test.mjs`:
     - `posts the timer's job with the mounted token` (temp dirs for the mounts, plus a local HTTP server);
     - `an unknown timer name is a 400 without a call`;
     - `a missing token file is a 500 without a call`.
   - `check-helm.sh` with `jobs.enabled=true`: it renders the Environment, Package, Function, three TimeTriggers, no HTTPTrigger, the RBAC objects, and studio's two env vars.
-- [ ] **Step 2: Run them:** `node --test deploy/helm/studio/files/ && scripts/check-helm.sh`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Guide updates:**
+- [x] **Step 2: Run them:** `node --test deploy/helm/studio/files/ && scripts/check-helm.sh`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Guide updates:**
   - §8.13 install: label studio's namespace `fission.io/enabled=true` under Fission's dynamic tenancy; create `studio-jobs-token`; set `jobs.fission.image`.
   - §2: Fission is needed for jobs too.
   - §10 rows: a job answers 401; jobs never run (no namespace label).
   - All marked **to verify on first deployment**.
-- [ ] **Step 5: Verify:** all four suites. Expected: PASS.
-- [ ] **Step 6: Commit:** `feat(deploy): background jobs as a cron cfunc function`
+- [x] **Step 5: Verify:** all four suites. Expected: PASS.
+- [x] **Step 6: Commit:** `feat(deploy): background jobs as a cron cfunc function`
 
 ### Task 10: A takeover gives the preview the new owner's identity
 

@@ -52,7 +52,7 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 | Knative Serving | as required by container-app-operator | Capps | |
 | container-app-operator | `main` at `fc644c3` or later (PR #778) | Capp `imageUpdate` (deploy by registry polling) | §5.1 |
 | capp-backend | with `GET /api/v1/auth/whoami` (PR #250) **and** the `imagebuilds` resource (pending, another team) | all cluster access, identity, builds | §5.2 |
-| Fission | the version cfunc supports (capp-backend docs mention v1.27.0) | app functions, background jobs | via capp-backend `resources.cfunc` |
+| Fission | the version cfunc supports (capp-backend docs mention v1.27.0) | app functions, background jobs (§8.13) | via capp-backend `resources.cfunc`; the jobs also need studio's namespace labelled `fission.io/enabled=true` under dynamic tenancy |
 | image-builder-operator | `main` | building app images | §5.3 |
 | ↳ Tekton Pipelines | v0.68.0 | image-builder-operator | |
 | ↳ Shipwright Build | v0.17.0 | image-builder-operator | |
@@ -694,6 +694,7 @@ kubectl -n rcs-studio get capp studio -w        # until Ready
 What it creates:
 
 - a ConfigMap with `studio.yaml`, and a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by UID 65532, and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`. The route serves the web UI, the API, `/app-login` and the JWKS on one origin, which is why the chart refuses a `publicURL` other than `https://<capp.hostname>`. **Upgrades:** Knative starts the new revision before the old one stops, so for a moment two studio processes share the store. The newest one claims it at startup; the older one notices within 5 seconds and shuts down (`a newer studio process claimed the store`), and the newer one holds back new rounds for 40 seconds (`STARTING`, 503) so the older one can stop its own. NFS locking must work (§5.4) for that overlap to be safe.
+- with `jobs.enabled: true`: the background jobs' Fission function, its three TimeTriggers, and studio's service identity (§8.13).
 
 **Network egress from the studio pod:** capp-backend, GitLab (API and git over HTTPS), the model endpoint, and every `workspaceHostname` (studio calls the workspace agent through the ingress). Studio does not reach the registry or the npm mirror at runtime.
 
@@ -753,6 +754,31 @@ Some work needs no user present. Studio runs it as three jobs, each triggered fr
 
 With `STUDIO_JOBS_TOKEN` set and neither credential, studio refuses to start.
 
+**Installing the scheduler with the chart** (`jobs.enabled: true`). The chart then adds, in studio's namespace:
+
+- a Fission Environment, Package and Function `studio-jobs`, whose code is `deploy/helm/studio/files/jobs.js` (no packages; Node ≥ 20 `fetch`). It reads studio's URL from ConfigMap `studio-jobs` (default `http://<fullname>.<namespace>.svc`, the Capp's cluster-local address; override with `jobs.url`) and the token from Secret `studio-jobs-token`, and posts `/internal/jobs/<job>`;
+- three TimeTriggers `studio-jobs-workspace-cleanup` (`*/5 * * * *`), `studio-jobs-access-sync` (`17 * * * *`) and `studio-jobs-publish-tracking` (`*/2 * * * *`), set by `jobs.schedules`. The function takes the job from the trigger's name. There is **no HTTPTrigger**: nothing outside the cluster can call the function;
+- ServiceAccount `studio-jobs`, its token Secret `studio-jobs-sa-token` (studio's `STUDIO_SERVICE_TOKEN`), and ClusterRole and ClusterRoleBinding `studio-jobs-<namespace>` with the verbs above (`jobs.serviceAccount.create`, `jobs.rbac.create`; turn them off to bring your own, then create `studio-jobs-sa-token` with key `token` yourself);
+- env `STUDIO_JOBS_TOKEN` and `STUDIO_SERVICE_TOKEN` on studio's container.
+
+Steps:
+
+1. Under Fission's dynamic tenancy, label studio's namespace so Fission serves functions there: `kubectl label namespace rcs-studio fission.io/enabled=true`.
+2. Create the shared token: `kubectl -n rcs-studio create secret generic studio-jobs-token --from-literal=STUDIO_JOBS_TOKEN=$(openssl rand -hex 32)`.
+3. Set `jobs.fission.image` to the mirrored Fission Node environment image (§3.1, the same image as cfunc's `node` flavor), and `jobs.enabled: true`:
+
+   ```yaml
+   jobs:
+     enabled: true
+     fission: { image: registry.internal/fission/node-env:<tag>, poolSize: 1 }
+   config:
+     jobs: { idleTimeout: 15m }
+   ```
+
+4. Check a run by hand: `fission fn test --name studio-jobs -n rcs-studio` gives 400 (no timer name), and `kubectl -n rcs-studio logs` of the Fission pool shows a `studio job <name>: 200 …` line every few minutes.
+
+A `serviceAccount` token is honored by capp-backend only in the auth modes that forward a Kubernetes token (`openshift`, `passthrough`); with an LDAP-only capp-backend, set `jobs.serviceAccount.create: false`, create `studio-jobs-sa-token` empty, and use `config.jobs.serviceUser` with `STUDIO_SERVICE_PASSWORD` in `studio-secrets` instead.
+
 **What the credential may do** (grant exactly this):
 - Kubernetes authorization mode (capp-backend forwards the identity): get, list and delete on Capps; delete on Secrets; get on ImageBuilds; get on namespaces and RoleBindings, in every namespace that has apps.
 - capp-backend's policy mode: a policy subject with only those verbs.
@@ -763,7 +789,7 @@ jobs:
   serviceUser: ""       # only for an LDAP service user
 ```
 
-All of this is **to verify on first deployment**: no cluster was available when it was written.
+All of this, the chart's Fission objects included, is **to verify on first deployment**: no cluster or Fission was available when it was written.
 
 ## 9. Verification after install
 
@@ -867,3 +893,7 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | publish stays `building` | the ImageBuild has not observed this revision yet, or the BuildRun is queued | `kubectl get imagebuild <app> -o yaml` (`revision`, conditions) |
 | studio pod fails to start with `template … is not packed` | the image was built with `PACK_SKIP_LOCK=1`, or the template folder was replaced | rebuild the image with the SDK on the mirror (§4.4) |
 | studio pod fails with a `store:` or `database is locked` error | the NFS export is not writable by UID 65532, or `journalMode` is `wal` | fix the export permissions; the chart forces `delete` |
+| a job's log line shows `401` | `STUDIO_JOBS_TOKEN` in studio and in the function's Secret differ, or studio was not restarted after the Secret changed | both read `studio-jobs-token`; restart studio's Capp (bump the revision) after changing it |
+| jobs never run: no `studio job` lines in the Fission pool's log | studio's namespace lacks `fission.io/enabled=true` under dynamic tenancy, or the TimeTriggers were not admitted | label the namespace (§8.13) and check `kubectl -n rcs-studio get timetriggers` |
+| a job answers `JOB_FAILED` with `studio's service credential` | `STUDIO_SERVICE_TOKEN` is rejected by capp-backend (wrong auth mode, or the token Secret is empty) | check `studio-jobs-sa-token` has a `token`, and capp-backend forwards Kubernetes tokens (§8.13) |
+| a job's report has `failed` > 0 with `forbidden` | the ClusterRole `studio-jobs-<namespace>` lacks a verb, or backend-policy mode has no subject for it | grant the §8.13 verbs |

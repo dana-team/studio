@@ -1,0 +1,65 @@
+{{- if and .Values.jobs.enabled .Values.jobs.serviceAccount.create }}
+# Studio's service identity for the background jobs (§8.13): its token is
+# studio's STUDIO_SERVICE_TOKEN, which capp-backend forwards to Kubernetes.
+# Only the job runner uses it; no interactive route can.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ .Values.jobs.serviceAccount.name }}
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: studio-jobs-sa-token
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+  annotations:
+    kubernetes.io/service-account.name: {{ .Values.jobs.serviceAccount.name }}
+type: kubernetes.io/service-account-token
+{{- end }}
+{{- if and .Values.jobs.enabled .Values.jobs.rbac.create }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: studio-jobs-{{ .Release.Namespace }}
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+rules:
+  # workspace-cleanup deletes workspace Capps; publish-tracking reads app Capps.
+  - apiGroups: [rcs.dana.io]
+    resources: [capps]
+    verbs: [get, list, delete]
+  # workspace-cleanup deletes each workspace's Secret.
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [delete]
+  # publish-tracking reads build progress.
+  - apiGroups: [build.dana.io]
+    resources: [imagebuilds]
+    verbs: [get]
+  # access-sync reads who may use each namespace.
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [get, list]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: studio-jobs-{{ .Release.Namespace }}
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: studio-jobs-{{ .Release.Namespace }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ .Values.jobs.serviceAccount.name }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

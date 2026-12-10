@@ -1,0 +1,91 @@
+{{- if .Values.jobs.enabled }}
+{{- $ns := .Release.Namespace }}
+{{- $image := required "jobs.fission.image is required with jobs.enabled: a Fission v2 Node (>= 20) environment image" .Values.jobs.fission.image }}
+# Studio's background jobs (docs/deployment.md §8.13): a Fission function on
+# three cron TimeTriggers, calling studio's POST /internal/jobs/<job> with the
+# shared token. It has no HTTPTrigger: nothing outside the cluster reaches it.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: studio-jobs
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+data:
+  # The Capp's cluster-local address (Knative); the function never leaves the cluster.
+  url: {{ .Values.jobs.url | default (printf "http://%s.%s.svc" (include "studio.fullname" .) $ns) | quote }}
+---
+apiVersion: fission.io/v1
+kind: Environment
+metadata:
+  name: studio-jobs
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+spec:
+  version: 3
+  poolsize: {{ .Values.jobs.fission.poolSize }}
+  runtime:
+    image: {{ $image }}
+---
+apiVersion: fission.io/v1
+kind: Package
+metadata:
+  name: studio-jobs
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+  annotations:
+    checksum/code: {{ .Files.Get "files/jobs.js" | sha256sum }}
+spec:
+  environment:
+    name: studio-jobs
+    namespace: {{ $ns }}
+  deployment:
+    type: literal
+    literal: {{ .Files.Get "files/jobs.js" | b64enc }}
+status:
+  buildstatus: none
+---
+apiVersion: fission.io/v1
+kind: Function
+metadata:
+  name: studio-jobs
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+spec:
+  environment:
+    name: studio-jobs
+    namespace: {{ $ns }}
+  package:
+    packageref:
+      name: studio-jobs
+      namespace: {{ $ns }}
+  secrets:
+    - name: {{ .Values.jobs.existingSecret }}
+      namespace: {{ $ns }}
+  configmaps:
+    - name: studio-jobs
+      namespace: {{ $ns }}
+  # Longer than studio's 4-minute cap on one run.
+  functionTimeout: 300
+  InvokeStrategy:
+    StrategyType: execution
+    ExecutionStrategy:
+      ExecutorType: poolmgr
+      MinScale: 0
+      MaxScale: 1
+{{- range $job, $cron := .Values.jobs.schedules }}
+---
+apiVersion: fission.io/v1
+kind: TimeTrigger
+metadata:
+  # jobs.js takes the job from this name (header X-Fission-Timer-Name).
+  name: studio-jobs-{{ kebabcase $job }}
+  labels:
+    {{- include "studio.labels" $ | nindent 4 }}
+spec:
+  cron: {{ $cron | quote }}
+  method: POST
+  functionref:
+    type: name
+    name: studio-jobs
+{{- end }}
+{{- end }}

@@ -27,6 +27,34 @@ grep -q 'journalMode: delete' <<<"$out" || fail "SQLite is on NFS: journalMode m
 grep -q 'server: nfs.example.com' <<<"$out" || fail "the Capp needs the NFS volume"
 grep -q 'hostname: studio.apps.example.com' <<<"$out" || fail "the Capp's route must use capp.hostname"
 
+# Without jobs.enabled: no Fission objects and no jobs env.
+for k in Environment Package Function TimeTrigger ServiceAccount ClusterRole; do
+  [ "$(count "$out" "^kind: $k\$")" = 0 ] || fail "jobs are off by default: rendered a $k"
+done
+grep -q 'STUDIO_JOBS_TOKEN' <<<"$out" && fail "jobs are off by default: studio got STUDIO_JOBS_TOKEN"
+
+# With jobs.enabled: the cron function, its RBAC, and studio's two env vars.
+jobs=$(helm template studio "$chart" --namespace rcs-studio "${capp[@]}" --set jobs.enabled=true --set jobs.fission.image=registry.example.com/fission/node-env:1.0)
+helm lint "$chart" "${capp[@]}" --set jobs.enabled=true --set jobs.fission.image=x >/dev/null || fail "helm lint (jobs) failed"
+for k in Environment Package Function ServiceAccount ClusterRole ClusterRoleBinding; do
+  [ "$(count "$jobs" "^kind: $k\$")" = 1 ] || fail "jobs: want one $k"
+done
+[ "$(count "$jobs" '^kind: TimeTrigger$')" = 3 ] || fail "jobs: want three TimeTriggers"
+[ "$(count "$jobs" '^kind: HTTPTrigger$')" = 0 ] || fail "jobs: the function must not be reachable from outside (HTTPTrigger)"
+for t in workspace-cleanup access-sync publish-tracking; do
+  grep -q "name: studio-jobs-$t\$" <<<"$jobs" || fail "jobs: no TimeTrigger studio-jobs-$t"
+done
+grep -q 'url: "http://studio.rcs-studio.svc"' <<<"$jobs" || fail "jobs: the function must call studio in-cluster"
+grep -q 'type: kubernetes.io/service-account-token' <<<"$jobs" || fail "jobs: no ServiceAccount token Secret"
+grep -A4 -- '- name: STUDIO_JOBS_TOKEN$' <<<"$jobs" | grep -q 'name: studio-jobs-token' || fail "jobs: STUDIO_JOBS_TOKEN must come from studio-jobs-token"
+grep -A4 -- '- name: STUDIO_SERVICE_TOKEN$' <<<"$jobs" | grep -q 'name: studio-jobs-sa-token' || fail "jobs: STUDIO_SERVICE_TOKEN must come from studio-jobs-sa-token"
+literal=$(grep -A1 'type: literal' <<<"$jobs" | sed -n 's/^ *literal: *//p' | tr -d '"')
+[ "$(base64 -d <<<"$literal")" = "$(cat "$chart/files/jobs.js")" ] || fail "jobs: the Package must carry files/jobs.js"
+if helm template studio "$chart" "${capp[@]}" --set jobs.enabled=true >/dev/null 2>&1; then
+  fail "jobs.enabled without jobs.fission.image must fail"
+fi
+node --test "$chart/files/jobs.test.mjs" >/dev/null || fail "jobs: node --test files/jobs.test.mjs failed"
+
 if helm template studio "$chart" --set config.publicURL=x >/dev/null 2>&1; then
   fail "a render without capp.hostname and capp.nfs must fail"
 fi

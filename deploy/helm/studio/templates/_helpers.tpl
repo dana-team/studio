@@ -46,6 +46,20 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
           key: {{ . }}
           optional: {{ eq . "STUDIO_MODEL_API_KEY" }}
     {{- end }}
+    {{- if .Values.jobs.enabled }}
+    # The background jobs (§8.13): the job endpoint's token, and studio's own
+    # identity, which only the job runner uses.
+    - name: STUDIO_JOBS_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: {{ .Values.jobs.existingSecret }}
+          key: STUDIO_JOBS_TOKEN
+    - name: STUDIO_SERVICE_TOKEN
+      valueFrom:
+        secretKeyRef:
+          name: studio-jobs-sa-token
+          key: token
+    {{- end }}
     {{- if .Values.trustedCA.configMap }}
     # Go adds this file to the roots it reads from /etc/ssl/certs.
     - name: SSL_CERT_FILE

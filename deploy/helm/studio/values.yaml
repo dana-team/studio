@@ -23,6 +23,26 @@ capp:
     path: ""              # required, e.g. /exports/rcs-studio
     capacity: 1Gi
 
+# Background jobs (docs/deployment.md §8.13): workspace cleanup, access sync
+# and publish tracking, run by a cron Fission function in this namespace
+# (label it fission.io/enabled=true under Fission's dynamic tenancy).
+jobs:
+  enabled: false
+  existingSecret: studio-jobs-token        # key STUDIO_JOBS_TOKEN; studio and the function both read it
+  url: ""                                  # default http://<fullname>.<namespace>.svc (the Capp, cluster-local)
+  fission:
+    image: ""                              # required when enabled: a Fission v2 Node (>= 20) environment image, mirrored
+    poolSize: 1
+  schedules:                               # Fission TimeTrigger crons
+    workspaceCleanup: "*/5 * * * *"
+    accessSync: "17 * * * *"
+    publishTracking: "*/2 * * * *"
+  # Studio's service identity: its token (Secret studio-jobs-sa-token, key
+  # token) becomes STUDIO_SERVICE_TOKEN. With create: false, create that
+  # Secret yourself.
+  serviceAccount: { create: true, name: studio-jobs }
+  rbac: { create: true }                   # the ClusterRole of §8.13
+
 # Optional ConfigMap with a CA bundle (key below) for a private GitLab,
 # capp-backend, model endpoint or ingress CA.
 trustedCA:
@@ -62,6 +82,9 @@ config:
     server: nfs.example.com
     exportPath: /exports/rcs-apps
     capacity: 1Gi
+
+  jobs:
+    idleTimeout: 15m                       # default 15m; abandoned sessions end after this (with jobs.enabled)
 
   agent:
     maxSteps: 60                           # tool calls per round

@@ -1,0 +1,4 @@
+{
+  "//": "jobs.js is CommonJS, as Fission's Node environment loads it; the repository root is an ES module package.",
+  "type": "commonjs"
+}
