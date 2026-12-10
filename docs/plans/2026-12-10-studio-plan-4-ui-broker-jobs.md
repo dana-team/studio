@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–11 done**, plus the web mock backend (added by the user). The chart is Capp-only (user decision 2026-12-10). **Next: the final whole-branch review.** Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. ✅ **Plan 4 complete (2026-12-10).** Tasks 1–11 done, plus two user additions: the chart deploys studio only as a Capp, and `web/mock-server/` (an in-memory mock backend for UI work). Final whole-branch review done (no Critical; 4 Important + 2 re-graded minors fixed in one pass, commit `29f23ea`). Rulings, fixes and deferred minors are recorded at the end of this file. **Next:** the web UI redesign, `docs/plans/2026-12-10-studio-web-redesign.md`. Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -429,3 +429,98 @@ Each line below is one test written first, then the fix:
 - **The chart writes Fission objects directly** for the jobs function (Environment, Package, Function, TimeTriggers), because cfunc functions load code from a GitLab repository and studio's namespace has none. *Cost if wrong:* the objects bypass capp-backend's cfunc checks; their fields are verified on first deployment.
 - **The takeover fix keeps the workspace** and updates its identity (Task 10) instead of deleting and recreating it, because a deleted Capp blocks a create of the same name until it is gone. *Cost if wrong:* the new owner sees the old preview data in `.data/` (throwaway preview data).
 - **Plan 3's deferred minors are a task here** (Task 11) rather than left open, because Task 8's cleanup job and the UI rely on two of them (ended sessions release resources; body limits).
+
+
+---
+
+## Execution record
+
+### Rulings made during execution
+
+Each is a decision taken without asking, with what it costs if wrong. Prefixes name the task or the final review.
+
+- Task 1: added TestWeb_MissingDirNotServed and a 404 for missing /assets/ files (beyond the brief) — a missing hashed asset must not get index.html (the browser would run HTML as JS) — cost if wrong: none
+- Task 2: the chart requires STUDIO_APP_AUTH_KEY (added to existingSecret's keys and check-helm) — the default appAuth driver is broker, which now refuses to start without it — cost if wrong: an install with another appAuth driver must still provide the key.
+- Task 2: broker.New(publicURL, key, ttl) + ParseKey + sessionTTL (plan named only the factory) — testable without env — cost if wrong: none.
+- Task 2: app id with an unknown cluster answers 404 NOT_FOUND; a malformed id 400 INVALID_REQUEST — plan named only the unknown-app 404 — cost if wrong: none.
+- Task 3: session cookie Max-Age capped at 400 days (brief: exp − now) — Hono throws past 400 days and the Go fixture's token expires in 2125, so the callback answered 500 — cost if wrong: none (browsers cap at 400 days anyway).
+- Task 3: the callback also refuses a token without a nonce and a form without state (401), and a malformed form 400; non-POST methods all get 405 with Allow: POST — the brief named GET only — cost if wrong: none.
+- Task 3: App.tsx keeps a typed json<T>() wrapper over the new api() (Response-returning per the interface); AGENTS.md rule 6 says call /api only through api() and keep web/src/api.ts — cost if wrong: none.
+- Task 3: root package-lock.json workspace version bumped 0.1.0→0.3.0 (was already stale) — cost if wrong: none.
+- Task 4: .gitignore unchanged — the existing `dist/` rule already ignores web/dist — cost if wrong: none.
+- Task 4: added src/api/nav.ts (assign/here) so tests replace full-page navigation; auth.ts holds safeNext/loginPath/sendToLogin (one redirect per page load; reset by setToken) — cost if wrong: none.
+- Task 4: client.ts also exports request() (no token, no 401 redirect) for the login calls, so a wrong password shows an error instead of redirecting — cost if wrong: none.
+- Task 4: LoginPage shows the password form only in capp-backend modes openshift and ldap (guide §8.11), token-only otherwise; a pasted token is checked with GET /api/v1/me before it is stored — cost if wrong: a mode with password login but another name shows only the token form.
+- Task 4: the event stream's 403/404 end it; other non-2xx and drops reconnect; the backoff resets to 1 s after a successful open — cost if wrong: a server that ends streams at once is retried every second.
+- Task 4: guide §3.2 count (155→211) and §4.1 test counts updated in this commit (global constraint: guide in the same commit) — cost if wrong: none.
+- Task 5: added src/api/types.ts, src/lib/messages.ts (explain(): one plain message per error code, LOCKED and ROUND_RUNNING too) and components/Shell.tsx (header with user and log out) beyond the brief's file list — shared by Tasks 5–6 — cost if wrong: none.
+- Task 5: AppPage also offers "Sync from main" (POST …/sync), and App.tsx wraps the namespace/app routes in RequireLogin — the brief lists sync among the consumed routes — cost if wrong: none.
+- Task 5: the PrereqBanner test lives in HomePage.test.tsx (the brief lists it under HomePage's tests, no file of its own) — cost if wrong: none.
+- Task 6: the reducer also handles model.text (transient; streams the model's words into the running round) — the brief's list omits it but plan 3 emits it and spec D7 shows every model token — cost if wrong: none (a replay rebuilds everything else; the streamed text is not replayed).
+- Task 6: plan 3 reports a cancel as round.failed with reason "cancelled"; the reducer shows that as status cancelled (round.cancelled is handled too) — cost if wrong: none.
+- Task 6: SessionView gains conflicts (session.conflict files) and seq (last persisted seq applied; a persisted event at or below it is ignored, so a reconnect or a StrictMode double-open never duplicates rounds) — cost if wrong: none.
+- Task 6: checks reset at each round.started (the panel shows the current round's checks); the viewer follows the file most recently started streaming; session.ended marks a still-running round interrupted; workspace.restored adds a "[studio]" line to the logs — cost if wrong: none.
+- Task 6: client.ts refactored around one send(); apiText() added for GET …/files/*path (octet-stream) — cost if wrong: none.
+- Task 6: the heartbeat also posts once at mount (then every 30 s) so a reload keeps the lease; it stops after LOCKED or session end — cost if wrong: none.
+- Task 6: added SessionPage test "a taken-over session is read-only" (session.ended taken_over) and useHeartbeat test "posts every 30 s" beyond the brief — cost if wrong: none.
+- Task 7: user asked to serve the UI with Caddy like capp-frontend, then (after the trade-off: Caddy would need a second image/component and a reverse proxy for /api and /.well-known to keep one origin) chose to keep the Go binary serving it — cost if wrong: none.
+- Task 7: .dockerignore also excludes /studio (a 46 MB locally built binary at the repo root that was entering the build context) — cost if wrong: none.
+- Task 7: §4.4 smoke test now sets STUDIO_APP_AUTH_KEY (Task 2 made it required; the old smoke test would not start) and checks GET / — cost if wrong: none.
+- Task 7: the chart's Capp mode refuses a config.publicURL other than https://<capp.hostname> (the Capp route is studio's only address; apps are sent to publicURL/app-login) — check-helm RED→GREEN — cost if wrong: a deployment fronting the Capp with another hostname must change the guard.
+- After Task 7: Task 9's jobs ConfigMap url http://<fullname>.<ns>.svc stays as planned — Knative creates a cluster-local Service named after the Capp's ksvc and accepts <name>.<ns>.svc as a host — cost if wrong: jobs get 404 from the cluster-local gateway; to verify on first deployment.
+- Task 8: ExpireSession takes the app's lease under its own holder (studio-expire-<id>) before deleting anything; a stale session whose app another session now holds is ended WITHOUT deleting the workspace (one workspace per app: it is the new session's) — added TestWorkspaceCleanup_SessionThatLostItsAppKeepsTheWorkspace — cost if wrong: none.
+- Task 8: a workspace Destroy failure leaves the session as it is (reported Failed) so the next run retries — cost if wrong: none.
+- Task 8: StaleSessions filters LastSeen in Go, not SQL — RFC3339Nano text with trimmed fractions does not sort as time (".5Z" < "Z"); tested — cost if wrong: none.
+- Task 8: jobs.idleTimeout must be >= 2m (the lease) — config validation — cost if wrong: none.
+- Task 8: "409 while the same job runs" lives in the API (per-name flag, code JOB_RUNNING); the run uses context.WithoutCancel + 4 min cap so a scheduler that gives up does not cut a run short; Run's credential error → 500 JOB_FAILED — cost if wrong: none.
+- Task 8: portstest fakes record callers (Preview.DestroyedBy, AccessSync.Callers) for the "as service, never a user" tests; added jobs tests for FromEnv, StaticToken once, wrong password, unknown job, credential failure, access-sync failure counted — cost if wrong: none.
+- Task 8: guide §7 gains rows for the jobs token and the service credential; config/studio.example.yaml gains jobs; chart values for jobs come with Task 9 — cost if wrong: none.
+- Added task (mock backend): dev:mock runs the mock as a Vite dev-server middleware (one process, no new dependency such as concurrently); npm run mock is the standalone node:http server on :8080 that the existing Vite proxy already targets — cost if wrong: none.
+- Added task (mock backend): the mock is TypeScript run by Node 24's native type stripping (tsconfig gains allowImportingTsExtensions and includes mock-server/) instead of capp-frontend's plain JS — the UI's types (App, Session, Publish) are shared and typechecked — cost if wrong: a Node < 22.18 can't run npm run mock; engines already say >=24.
+- Added task (mock backend): capp-backend-shaped routes (auth mode/login, me, clusters, namespaces) sit in mock-server/backend.ts with no studio concepts, for the future shared mock; studio.ts imports only CLUSTER and namespace() from it — cost if wrong: none.
+- Added task (mock backend): preview and app-login callbacks point at placeholder pages under /__mock/ (no workspace or app exists) — cost if wrong: none.
+- Task 9: `node --test deploy/helm/studio/files/` cannot work on Node 24 (a directory argument is run as a file); check-helm runs `node --test files/jobs.test.mjs` — cost if wrong: none.
+- Task 9: files/package.json {"type":"commonjs"} so the local test loads jobs.js as Fission's Node env does (the repo root is "type":"module"); .helmignore keeps it and the test out of the chart package — cost if wrong: none.
+- Task 9: jobs.js accepts only the three known job names after the studio-jobs- prefix (400 otherwise, so a stray timer name can't build a path); a fetch error answers 502; the token never appears in the answer or logs (tested) — cost if wrong: none.
+- Task 9: added jobs.url (empty = http://<fullname>.<ns>.svc) because the Knative cluster-local address is to verify on first deployment — cost if wrong: one unused value.
+- Task 9: ClusterRole/Binding are named studio-jobs-<namespace> (not studio-jobs) so two releases in different namespaces don't collide; rolebindings get+list; ImageBuild group build.dana.io (guide §5.3) — cost if wrong: RBAC names differ from the brief.
+- Task 9: STUDIO_SERVICE_TOKEN always reads Secret studio-jobs-sa-token key token; with serviceAccount.create false the operator creates it (documented, incl. the LDAP-only capp-backend path via config.jobs.serviceUser) — cost if wrong: none.
+- Task 9: jobs.enabled without jobs.fission.image fails the render (required), tested in check-helm; Function functionTimeout 300 > studio's 4-min run cap; TimeTrigger method POST — Fission object shapes are to verify on first deployment — cost if wrong: Fission rejects a field and the install needs a template fix.
+- Task 10: the agent takes its identity from AgentOptions.identity, defaulting to RCS_PREVIEW_USER/RCS_PREVIEW_GROUPS from its env (the test injects it) — cost if wrong: none.
+- Task 10: the update PUTs the full cappRequest (capp-backend's PUT replaces the spec), so a takeover also moves the workspace to the configured image and size; documented in §8.6 — cost if wrong: a takeover restarts on a newer image, which is the intent anyway.
+- Task 10: /_ws/info is polled only after an update; an unchanged workspace still probes /_ws/files, so workspaces on older images keep working until taken over. Guide says to roll out the workspace image first — cost if wrong: a takeover of an old-image workspace times out until it is deleted.
+- Task 10: TestEnsure_ReusesExisting's fixture gained alice's RCS_PREVIEW_USER (a real workspace Capp always has it; without it the Capp would now count as another owner's) and asserts no PUT; added TestEnsure_NewOwnerTimesOutWithReason — cost if wrong: none.
+- Task 10: the readiness timeout reason now keeps its lead ("no answer from <url>" / "the workspace did not restart for <user>") and appends the Ready condition message instead of replacing it — cost if wrong: a longer message.
+- Task 11: TestEndedSession_ReleasesResources passed before any Task 11 change — Task 8's ExpireSession already calls stopSession (EndSession always did); kept as a regression test (portstest Agent gained LogStreams). A round that commits after its session ended can still re-cache the tree (cacheTree has no ended check) — left as is — cost if wrong: one tree held until process restart per such race.
+- Task 11: TestRound_UnchangedTreeCommitsNothing first passed vacuously (the agent skips identical writes, so the overlay stayed empty); rewritten to change a file and change it back in one round, then RED→GREEN. Git.Commit (port doc, gitlab, portstest) returns base without committing when the tree is unchanged; the session clears the overlay and reports sha "" — cost if wrong: none.
+- Task 11: a truncated reply (finish_reason "length") is a ports.Message.Truncated flag; the agent runs none of its tool calls, answers each with the maxTokens text, and rewrites their arguments to "{}" in history so the endpoint accepts the conversation again; each cut call counts as a step — cost if wrong: none.
+- Task 11: the wall-clock limit wraps Run in context.WithTimeout and maps any error after the deadline (parent not cancelled) to ErrStepLimit, so the session's existing reason mapping gives step_limit; config agent.maxRoundDuration default 20m — cost if wrong: none.
+- Task 11: unknown keys refused with yaml.v3 KnownFields on the Config struct only; adapter options (yaml.Node) stay the adapters' to check (their n.Decode is not strict) — test also loads config/studio.example.yaml — cost if wrong: a typo inside options is still silently ignored.
+- Task 11: body limits via one api.bindJSON helper (http.MaxBytesReader + json.Decoder): /messages 512 KiB (64 KiB of text, JSON escapes), /apps 8 KiB; 413 TOO_LARGE — cost if wrong: none.
+- Task 11: the planning ruling said the CronJob alternative was documented; it wasn't — §8.13 now describes it and says honestly that the chart can't yet render the env/RBAC without the Fission objects — cost if wrong: a cluster without Fission needs a chart change for jobs.
+- Final: M8 corrects the Task 8 ruling — on a Destroy failure ExpireSession leaves the session's record active (retried next run) but has already stopped its round, logs and cached tree — acceptable for an abandoned session — cost if wrong: a returning user's editor shows no preview log until reload.
+- Final: whether capp-backend's openshift mode accepts a raw ServiceAccount token for whoami — not traced; guide marks §8.13 to verify on first deployment — cost if wrong: jobs fail with JOB_FAILED until the credential is changed (§10 row exists).
+- Final: Fission fields (X-Fission-Timer-Name, TimeTrigger method, Package buildstatus) and the Knative cluster-local URL — to verify on first deployment; jobs.url overrides the URL — cost if wrong: a template fix at install.
+- Final: an app author can list any user in allowedUsers and learn their username/groups when they open the app — follows from spec D11 ("lists decide"), a product decision — cost if wrong: a privacy review may ask to limit lists to namespace members.
+- Final: /internal/jobs/* is reachable on the public Capp route, protected by the 256-bit token — stands, now stated in §8.13 — cost if wrong: a leaked token lets anyone trigger the (idempotent) jobs.
+- Final: Publish stays enabled in a read-only (taken-over) editor — same as the app page, plan-3 design — cost if wrong: a viewer publishes the new owner's draft.
+- Final: the editor does not show the stream's reconnecting state, and the heartbeat keeps posting after 403/404 — UX polish; the reconnecting state goes into the UI redesign the user asked for — cost if wrong: a few wasted requests.
+- Final: Fission object names are fixed, so two releases in one namespace collide — the plan fixes these names; one studio per namespace — cost if wrong: a second release in the same namespace needs renaming.
+
+### Final review fixes
+
+- I1 every app login fetched the whole repo under the 4 git slots — TestAppAccess_CachesRulesPerApp RED→GREEN (AppAccess caches manifest.Auth per app for appAccessTTL=1m; TestAppAccess_ReadsMainsAuth now advances past the TTL), suite 4/4
+- I2 the LDAP service-user path for the jobs did not exist in the chart — check-helm (STUDIO_SERVICE_PASSWORD from existingSecret with config.jobs.serviceUser, no STUDIO_SERVICE_TOKEN, no ServiceAccount, ClusterRole bound to the User) RED→GREEN; guide drops passthrough, suite 4/4
+- I3 a custom jobs.existingSecret broke every job — jobs.test.mjs "a Secret with another name works" RED→GREEN (the function finds the Secret by its key STUDIO_JOBS_TOKEN), suite 4/4
+- I4 the UI never showed where the published app lives — TestAppRoutes appUrl, AppPage "links the published app once a publish is live"/"no app link before…", mock appUrl RED→GREEN; SessionPage link test written after the code, verified to fail with the link disabled; the editor now refreshes publishes after Publish, suite 4/4
+- M2 (re-graded Important: an outage told users they were not allowed) — TestAppLogin_BackendErrorIsNotNotAllowed RED→GREEN (403 NOT_ALLOWED only for capp-backend 403/404), suite 4/4
+- M6 (re-graded Important: the guide understated a cluster-wide credential) — doc-only, no test: §8.13 states the ClusterRoleBinding lets the credential delete any Capp/Secret cluster-wide and how to narrow it
+
+### Deferred minors
+
+- M1 a file.streaming entry without file.written (cut reply, tool.error) stays listed as a live file until reload; clear unwritten entries at round end/start
+- M3 a stale/overwritten rcs_login_state (two app tabs while logged out, >10 min on the login page) ends on a raw JSON 401 page; redirect to return once with a loop guard
+- M4 the SDK swallows token-verification errors (a JWKS fetch failure looks like "invalid login token"); console.warn the error class
+- M5 the jobs-token compare leaks the token's length (ConstantTimeCompare returns early on length); compare SHA-256 digests
+- M7 a user returning while cleanup holds the lock sees "studio is editing"/taken_over; recognise the studio-expire- holder
+- M9 a publish whose ImageBuild was deleted never reaches failed (publish-tracking errors every 2 min); access-sync fails hourly for deleted namespaces; mark NotFound publishes failed
