@@ -3,7 +3,7 @@
 // build output, pins @rcs/sdk to one version, and generates package-lock.json
 // against the npm mirror, so every generated app starts from the same lockfile.
 //
-//   node scripts/pack-template.mjs --sdk-version 0.2.0 --registry https://npm.example.com/ --out /opt/studio/templates/ts-react-hono
+//   node scripts/pack-template.mjs --sdk-version 0.3.0 --registry https://npm.example.com/ --out /opt/studio/templates/ts-react-hono
 //
 // --skip-lock skips only the lockfile step (tests; it needs @rcs/sdk published).
 import { execFileSync } from "node:child_process";

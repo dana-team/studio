@@ -38,8 +38,11 @@ beforeAll(async () => {
   jwks = createLocalJWKSet({ keys: [jwk] });
 });
 
-async function token(claims: { sub?: string; groups?: string[]; aud?: string; iss?: string; exp?: number | string } = {}) {
-  return new SignJWT({ groups: claims.groups ?? ["team-a"] })
+const STATE = "s".repeat(43);
+const OTHER_STATE = "o".repeat(43);
+
+async function token(claims: { sub?: string; groups?: string[]; aud?: string; iss?: string; exp?: number | string; nonce?: string } = {}) {
+  return new SignJWT({ groups: claims.groups ?? ["team-a"], ...(claims.nonce ? { nonce: claims.nonce } : {}) })
     .setProtectedHeader({ alg: "EdDSA", kid: "k1" })
     .setSubject(claims.sub ?? "alice")
     .setIssuer(claims.iss ?? ISSUER)
@@ -59,6 +62,17 @@ function app(manifest: Manifest, env: NodeJS.ProcessEnv = brokerEnv) {
 
 const html = { accept: "text/html,application/xhtml+xml" };
 
+function callback(a: Hono, fields: Record<string, string>, stateCookie?: string) {
+  return a.request("/_rcs/auth/callback", {
+    method: "POST",
+    headers: {
+      "content-type": "application/x-www-form-urlencoded",
+      ...(stateCookie ? { cookie: `rcs_login_state=${stateCookie}` } : {}),
+    },
+    body: new URLSearchParams(fields).toString(),
+  });
+}
+
 describe("broker mode", () => {
   const m = manifestWith("{ enabled: true }");
 
@@ -76,7 +90,9 @@ describe("broker mode", () => {
     const cookie = `rcs_session=${await token(claims)}`;
     const page = await app(m).request("/api/me?x=1", { headers: { ...html, cookie } });
     expect(page.status).toBe(302);
-    expect(page.headers.get("location")).toBe(`${LOGIN}?app=${encodeURIComponent(APP_ID)}&return=${encodeURIComponent("/api/me?x=1")}`);
+    expect(page.headers.get("location")).toMatch(
+      new RegExp(`^${LOGIN.replace(/[.?/]/g, "\\$&")}\\?app=${encodeURIComponent(APP_ID)}&return=${encodeURIComponent("/api/me?x=1")}&state=[A-Za-z0-9_-]{43}$`),
+    );
     const api = await app(m).request("/api/me", { headers: { cookie } });
     expect(api.status).toBe(401);
   });
@@ -96,26 +112,83 @@ describe("broker mode", () => {
     expect((await app(m).request("/api/me")).status).toBe(401);
   });
 
-  it("sets the cookie on callback and redirects to a relative return path", async () => {
-    const t = await token();
-    const res = await app(m).request(`/_rcs/auth/callback?token=${t}&return=${encodeURIComponent("/notes?id=2")}`);
+  it("redirects to login with a state and sets the state cookie", async () => {
+    const res = await app(m).request("/notes?id=2", { headers: html });
     expect(res.status).toBe(302);
-    expect(res.headers.get("location")).toBe("/notes?id=2");
+    const location = new URL(res.headers.get("location")!);
+    expect(`${location.origin}${location.pathname}`).toBe(LOGIN);
+    expect(location.searchParams.get("app")).toBe(APP_ID);
+    expect(location.searchParams.get("return")).toBe("/notes?id=2");
+    const state = location.searchParams.get("state")!;
+    expect(state).toMatch(/^[A-Za-z0-9_-]{43}$/);
     const cookie = res.headers.get("set-cookie") ?? "";
-    expect(cookie).toMatch(/^rcs_session=/);
+    expect(cookie).toMatch(new RegExp(`^rcs_login_state=${state};`));
     expect(cookie).toMatch(/HttpOnly/i);
     expect(cookie).toMatch(/Secure/i);
+    expect(cookie).toMatch(/SameSite=None/i);
+    expect(cookie).toMatch(/Path=\/_rcs\/auth\/callback/);
+    expect(cookie).toMatch(/Max-Age=600/);
+    const other = await app(m).request("/notes?id=2", { headers: html });
+    expect(new URL(other.headers.get("location")!).searchParams.get("state")).not.toBe(state);
+  });
+
+  it("uses a Lax, non-Secure state cookie in development", async () => {
+    const res = await app(m, { ...brokerEnv, NODE_ENV: "development" }).request("/", { headers: html });
+    const cookie = res.headers.get("set-cookie") ?? "";
     expect(cookie).toMatch(/SameSite=Lax/i);
-    expect(cookie).toMatch(/Max-Age=(59\d|600)/);
+    expect(cookie).not.toMatch(/Secure/i);
+  });
+
+  it("accepts a POSTed token whose nonce matches the state cookie", async () => {
+    const res = await callback(app(m), { token: await token({ nonce: STATE }), state: STATE, return: "/notes?id=2" }, STATE);
+    expect(res.status).toBe(303);
+    expect(res.headers.get("location")).toBe("/notes?id=2");
+    const cookies = res.headers.getSetCookie();
+    const session = cookies.find((c) => c.startsWith("rcs_session=")) ?? "";
+    expect(session).toMatch(/HttpOnly/i);
+    expect(session).toMatch(/Secure/i);
+    expect(session).toMatch(/SameSite=Lax/i);
+    expect(session).toMatch(/Path=\//);
+    const cleared = cookies.find((c) => c.startsWith("rcs_login_state=")) ?? "";
+    expect(cleared).toMatch(/Max-Age=0/);
+    expect(cleared).toMatch(/Path=\/_rcs\/auth\/callback/);
+  });
+
+  it("keeps the session until the token expires", async () => {
+    const exp = Math.floor(Date.now() / 1000) + 3600;
+    const res = await callback(app(m), { token: await token({ nonce: STATE, exp }), state: STATE, return: "/" }, STATE);
+    const session = res.headers.getSetCookie().find((c) => c.startsWith("rcs_session=")) ?? "";
+    expect(session).toMatch(/Max-Age=(359\d|3600)/);
+  });
+
+  it.each([
+    ["without the state cookie", { nonce: STATE }, STATE, undefined],
+    ["with another state", { nonce: STATE }, STATE, OTHER_STATE],
+    ["with a token for another nonce", { nonce: OTHER_STATE }, STATE, STATE],
+    ["with a token without a nonce", {}, STATE, STATE],
+    ["without a state field", { nonce: STATE }, "", STATE],
+  ])("refuses a callback %s", async (_what, claims, state, cookie) => {
+    const res = await callback(app(m), { token: await token(claims), state, return: "/" }, cookie);
+    expect(res.status).toBe(401);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith("rcs_session="))).toBe(false);
+  });
+
+  it("refuses GET on the callback", async () => {
+    const res = await app(m).request(`/_rcs/auth/callback?token=${await token({ nonce: STATE })}&state=${STATE}`, {
+      headers: { cookie: `rcs_login_state=${STATE}` },
+    });
+    expect(res.status).toBe(405);
+    expect(res.headers.getSetCookie().some((c) => c.startsWith("rcs_session="))).toBe(false);
   });
 
   it.each(["https://evil.example/x", "//evil.example/x", "/\\evil.example", "/\t/evil.example", "/\n/evil.example", "/\r/x", "/\u0000/x", "/\x7f/x"])("redirects an off-site return %j to /", async (ret) => {
-    const res = await app(m).request(`/_rcs/auth/callback?token=${await token()}&return=${encodeURIComponent(ret)}`);
+    const res = await callback(app(m), { token: await token({ nonce: STATE }), state: STATE, return: ret }, STATE);
     expect(res.headers.get("location")).toBe("/");
   });
 
-  it("401s a callback with an invalid token", async () => {
-    expect((await app(m).request(`/_rcs/auth/callback?token=${await token({ aud: "other" })}`)).status).toBe(401);
+  it("refuses a token for another app", async () => {
+    const res = await callback(app(m), { token: await token({ nonce: STATE, aud: "c1/team-b/other" }), state: STATE, return: "/" }, STATE);
+    expect(res.status).toBe(401);
   });
 
   it("enforces allowedGroups with 403", async () => {

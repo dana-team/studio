@@ -131,9 +131,9 @@ All commands run from the studio repository root.
 
 ```bash
 npm ci                     # verified
-npm test                   # verified: builds the SDK, then 90 SDK + 29 workspace + 13 template tests pass
+npm test                   # verified: builds the SDK, then 100 SDK + 29 workspace + 15 template tests pass
 npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
-npm pack -w sdk            # rcs-sdk-0.2.0.tgz (dist + package.json)
+npm pack -w sdk            # rcs-sdk-0.3.0.tgz (dist + package.json)
 npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)
 ```
 
@@ -142,7 +142,7 @@ The package is published as `@rcs/sdk`. The repository's `schema/rcs-app.schema.
 **Version rule:** the template's `package.json` says `"@rcs/sdk": "*"`. The studio image build packs the template once (the root `Dockerfile`, §4.4, runs it):
 
 ```bash
-node scripts/pack-template.mjs --sdk-version 0.2.0 --registry "$NPM_REGISTRY" \
+node scripts/pack-template.mjs --sdk-version 0.3.0 --registry "$NPM_REGISTRY" \
   --out /opt/studio/templates/ts-react-hono
 ```
 
@@ -202,7 +202,7 @@ These are built in the cluster by an `ImageBuild` from each app repo's `Dockerfi
 
 ```bash
 docker build \
-  --build-arg SDK_VERSION=0.2.0 \
+  --build-arg SDK_VERSION=0.3.0 \
   --build-arg NPM_REGISTRY=https://npm.internal/ \
   --build-arg GO_IMAGE=registry.internal/library/golang:1.27-alpine \
   --build-arg NODE_IMAGE=registry.internal/library/node:24-alpine \
@@ -434,7 +434,16 @@ Functions get no environment variables of their own (cfunc mounts Secrets, it do
 | `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL`, `RCS_AUTH_LOGIN_URL` | `<publicURL>`, `<publicURL>/.well-known/jwks.json`, `<publicURL>/app-login` (studio's login broker; served by plan 4) | — | — |
 | `RCS_MANIFEST_PATH` | default `./rcs-app.yaml` | not used: the manifest is built into the bundle | default |
 
-Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `/_rcs/auth/callback` (login callback), `/api/me` (current user). On the workspace: `/_ws/*` (agent API) and `/_rcs/preview-login`.
+Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `/_rcs/auth/callback` (login callback), `/api/me` (current user).
+
+**App login (SDK 0.3.0 and later).** A browser without a valid session that asks for a page is sent to `RCS_AUTH_LOGIN_URL?app=<id>&return=<path>&state=<state>`, and the app sets two cookies over the flow:
+
+| Cookie | Holds | Attributes |
+|---|---|---|
+| `rcs_login_state` | 32 random bytes (base64url), set before the redirect to login | `HttpOnly; Secure; SameSite=None; Path=/_rcs/auth/callback; Max-Age=600` (in `NODE_ENV=development`: `SameSite=Lax`, not `Secure`). Cleared by the callback. |
+| `rcs_session` | the broker's token for this app | `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age` = the token's remaining lifetime (`sessionTTL`, §8.12; capped at 400 days) |
+
+The broker page returns the token by an auto-submitted form: `POST /_rcs/auth/callback` with `token`, `state` and `return`. The callback accepts it only when the state cookie is present, equals the form's `state`, and equals the token's `nonce` claim; otherwise it answers 401. On success it answers `303` to `return` (a same-site path, else `/`). `GET` on the callback answers 405, so a token never travels in a URL. An API call without a session gets 401 (no redirect): the template's `api()` helper (`web/src/api.ts`) reloads the page once, which goes through login. On the workspace: `/_ws/*` (agent API) and `/_rcs/preview-login`.
 
 ### 8.2 Store (`store`, driver `sqlite`)
 

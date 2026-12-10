@@ -30,7 +30,10 @@ coding agent follows them strictly.
      security decisions.
 5. Keep `GET /api/me`, the `rcsAuth()` middleware and the `/_rcs/data` mount
    in `server/app.ts`. Never remove or weaken authentication.
-6. API routes live under `/api/`. The web app calls them with relative URLs.
+6. API routes live under `/api/`. The web app calls them with relative URLs,
+   always through `api()` from `web/src/api.ts` (never `fetch` directly): it
+   sends the user back through login when the session expires. Keep that file
+   as it is.
 7. No new dependencies beyond this list:
    - runtime: `@rcs/sdk`, `hono`, `@hono/node-server`, `react`, `react-dom`;
    - development: `vite`, `@vitejs/plugin-react`, `esbuild`, `tsx`,

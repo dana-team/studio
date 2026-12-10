@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { Note } from "../../shared/entities";
+import { api } from "./api";
 
 type Stored<T> = T & { id: string; createdAt: string; updatedAt: string };
 interface User {
@@ -7,8 +8,8 @@ interface User {
   groups: string[];
 }
 
-async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, { ...init, headers: { "content-type": "application/json", ...init?.headers } });
+async function json<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await api(path, init);
   if (!res.ok) throw new Error(`${init?.method ?? "GET"} ${path}: ${res.status}`);
   return (await res.json()) as T;
 }
@@ -20,20 +21,20 @@ export function App() {
   const [error, setError] = useState<string>();
 
   useEffect(() => {
-    api<User>("/api/me").then(setUser, (e: Error) => setError(e.message));
-    api<Stored<Note>[]>("/api/notes").then(setNotes, (e: Error) => setError(e.message));
+    json<User>("/api/me").then(setUser, (e: Error) => setError(e.message));
+    json<Stored<Note>[]>("/api/notes").then(setNotes, (e: Error) => setError(e.message));
   }, []);
 
   async function add(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
-    const note = await api<Stored<Note>>("/api/notes", { method: "POST", body: JSON.stringify({ title }) });
+    const note = await json<Stored<Note>>("/api/notes", { method: "POST", body: JSON.stringify({ title }) });
     setNotes([note, ...notes]);
     setTitle("");
   }
 
   async function toggle(note: Stored<Note>) {
-    const updated = await api<Stored<Note>>(`/api/notes/${note.id}`, { method: "PATCH", body: JSON.stringify({ done: !note.done }) });
+    const updated = await json<Stored<Note>>(`/api/notes/${note.id}`, { method: "PATCH", body: JSON.stringify({ done: !note.done }) });
     setNotes(notes.map((n) => (n.id === note.id ? updated : n)));
   }
 

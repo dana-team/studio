@@ -2,8 +2,16 @@
 // through capp-backend and hands the app a short-lived EdDSA token for this
 // app only (audience = RCS_APP_ID); this middleware verifies it, keeps it in
 // the rcs_session cookie and checks the app's allowed users and groups.
+//
+// The token arrives by a form POST to /_rcs/auth/callback, never in a URL.
+// Before sending the browser to log in, the app sets a random state in the
+// rcs_login_state cookie and passes it along; the broker signs it into the
+// token as its nonce. The callback accepts a token only when the cookie, the
+// form's state and the token's nonce all agree, so a token cannot be planted
+// in another browser (login CSRF) or replayed into a login it did not end.
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
-import { getCookie, setCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import { loadManifest, type Manifest } from "./manifest.js";
 
@@ -20,6 +28,10 @@ export interface RcsAuthOptions {
 }
 
 export const SESSION_COOKIE = "rcs_session";
+export const STATE_COOKIE = "rcs_login_state";
+const STATE_MAX_AGE = 600;
+/** Browsers cap cookie lifetimes at 400 days, and Hono refuses longer ones. */
+const MAX_COOKIE_AGE = 400 * 24 * 60 * 60;
 export const CALLBACK_PATH = "/_rcs/auth/callback";
 const DATA_PATH = "/_rcs/data";
 const USER_KEY = "rcsUser";
@@ -55,6 +67,16 @@ function safeReturn(value: string | undefined): string {
   }
   if (url.origin !== BASE) return "/";
   return `${url.pathname}${url.search}${url.hash}`;
+}
+
+function sameState(a: string, b: string): boolean {
+  const x = Buffer.from(a);
+  const y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+
+function field(value: unknown): string | undefined {
+  return typeof value === "string" ? value : undefined;
 }
 
 function allowed(user: User, auth: Manifest["spec"]["auth"]): boolean {
@@ -100,40 +122,67 @@ export function rcsAuth(opts: RcsAuthOptions = {}): MiddlewareHandler {
   const keys = opts.jwks ?? createRemoteJWKSet(new URL(required(env, "RCS_AUTH_JWKS_URL")));
   const secure = env.NODE_ENV !== "development";
 
-  async function verify(token: string | undefined): Promise<{ user: User; exp: number } | undefined> {
+  const stateCookie = {
+    httpOnly: true,
+    secure,
+    sameSite: secure ? ("None" as const) : ("Lax" as const),
+    path: CALLBACK_PATH,
+  };
+
+  async function verify(token: string | undefined): Promise<{ user: User; exp: number; nonce: unknown } | undefined> {
     if (!token) return undefined;
     try {
       const { payload } = await jwtVerify(token, keys, { issuer, audience: appId, algorithms: ["EdDSA"], requiredClaims: ["exp", "sub"] });
       const user = userOf(payload);
-      return user && payload.exp ? { user, exp: payload.exp } : undefined;
+      return user && payload.exp ? { user, exp: payload.exp, nonce: payload["nonce"] } : undefined;
     } catch {
       return undefined;
     }
   }
 
+  async function callback(c: Context): Promise<Response> {
+    if (c.req.method !== "POST") {
+      c.header("allow", "POST");
+      return c.json({ error: "method not allowed" }, 405);
+    }
+    let form: Record<string, unknown>;
+    try {
+      form = await c.req.parseBody();
+    } catch {
+      return c.json({ error: "invalid login form" }, 400);
+    }
+    const token = field(form["token"]);
+    const state = field(form["state"]);
+    const cookie = getCookie(c, STATE_COOKIE);
+    if (!cookie || !state || !sameState(cookie, state)) return c.json({ error: "invalid login state" }, 401);
+    const verified = await verify(token);
+    if (!verified || typeof verified.nonce !== "string" || !sameState(verified.nonce, state)) {
+      return c.json({ error: "invalid login token" }, 401);
+    }
+    setCookie(c, SESSION_COOKIE, token!, {
+      httpOnly: true,
+      secure,
+      sameSite: "Lax",
+      path: "/",
+      maxAge: Math.min(MAX_COOKIE_AGE, Math.max(0, verified.exp - Math.floor(Date.now() / 1000))),
+    });
+    deleteCookie(c, STATE_COOKIE, stateCookie);
+    return c.redirect(safeReturn(field(form["return"])), 303);
+  }
+
   return async (c, next) => {
     if (skip(c)) return next();
-
-    if (c.req.path === CALLBACK_PATH) {
-      const token = c.req.query("token");
-      const verified = await verify(token);
-      if (!verified) return c.json({ error: "invalid login token" }, 401);
-      setCookie(c, SESSION_COOKIE, token!, {
-        httpOnly: true,
-        secure,
-        sameSite: "Lax",
-        path: "/",
-        maxAge: Math.max(0, verified.exp - Math.floor(Date.now() / 1000)),
-      });
-      return c.redirect(safeReturn(c.req.query("return")), 302);
-    }
+    if (c.req.path === CALLBACK_PATH) return callback(c);
 
     const verified = await verify(getCookie(c, SESSION_COOKIE));
     if (!verified) {
       if (c.req.method === "GET" && (c.req.header("accept") ?? "").includes("text/html")) {
         const url = new URL(c.req.url);
         const back = `${url.pathname}${url.search}`;
-        return c.redirect(`${loginUrl}?app=${encodeURIComponent(appId)}&return=${encodeURIComponent(back)}`, 302);
+        const state = randomBytes(32).toString("base64url");
+        setCookie(c, STATE_COOKIE, state, { ...stateCookie, maxAge: STATE_MAX_AGE });
+        const query = new URLSearchParams({ app: appId, return: back, state });
+        return c.redirect(`${loginUrl}?${query.toString().replaceAll("+", "%20")}`, 302);
       }
       return c.json({ error: "not logged in" }, 401);
     }
