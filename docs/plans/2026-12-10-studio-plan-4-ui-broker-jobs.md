@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Task 1 in progress:** the `cappbackend` client part is done and tested (`PasswordLogin`, `AuthMode`, `TokenPair`; `do()` sends no Authorization header for an empty token; commit `cf1cf2e`). **Resume at Task 1 Step 1, the API part:** add `/api/v1/auth/login` and `/api/v1/auth/mode` routes to `fakeBackend` in `internal/api/auth_test.go`, write `internal/api/login_test.go` and `web_test.go`, then implement `login.go` and `web.go`. Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored; Task 1 BASE = 64e83ea).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Task 1 done** (commit `b3f37f8`). **Resume at Task 2** (login broker). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -52,7 +52,7 @@
 
 ---
 
-### Task 1: Login proxy and serving the web UI
+### Task 1: Login proxy and serving the web UI ✅
 
 **Files:**
 - Create: `internal/api/login.go`, `internal/api/web.go`, `internal/api/login_test.go`, `internal/api/web_test.go`
