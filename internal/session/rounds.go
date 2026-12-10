@@ -44,6 +44,16 @@ func (s *Service) SendMessage(ctx context.Context, c ports.Caller, id, text stri
 	if len(text) > maxRequest {
 		return 0, userErr(http.StatusBadRequest, "MESSAGE_TOO_LONG", "a message may be at most %d bytes", maxRequest)
 	}
+	// The session must still hold the app: a round of a session whose lease
+	// went elsewhere would commit beside the new owner's.
+	lock, held, err := s.d.Store.AcquireLock(ctx, sess.AppID, sess.ID, c.Username, LockTTL, s.d.Now())
+	if err != nil {
+		return 0, err
+	}
+	if !held {
+		s.endTakenOver(sess)
+		return 0, &LockedError{Owner: lock.Owner, ExpiresAt: lock.ExpiresAt}
+	}
 	return s.startRound(c, sess, text)
 }
 

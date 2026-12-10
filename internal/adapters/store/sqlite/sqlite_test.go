@@ -205,3 +205,25 @@ func TestReopen_KeepsData(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A write from a stale copy never brings an ended session back.
+func TestUpdateSession_NeverRevivesEnded(t *testing.T) {
+	s, _ := open(t)
+	sess := ports.Session{ID: "s1", AppID: "c/n/a", Owner: "alice", Status: ports.SessionStarting, CreatedAt: t0, LastSeen: t0}
+	s.CreateSession(ctx, sess)
+	stale := sess
+	sess.Status = ports.SessionEnded
+	if err := s.UpdateSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
+	stale.Status, stale.DraftHead = ports.SessionActive, "abc"
+	if err := s.UpdateSession(ctx, stale); !errors.Is(err, ports.ErrSessionEnded) {
+		t.Fatalf("stale write: %v", err)
+	}
+	if got, _ := s.GetSession(ctx, "s1"); got.Status != ports.SessionEnded {
+		t.Fatalf("revived: %+v", got)
+	}
+	if err := s.UpdateSession(ctx, ports.Session{ID: "nope", Status: ports.SessionActive}); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("missing: %v", err)
+	}
+}

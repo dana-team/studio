@@ -216,9 +216,19 @@ func (s *Store) GetSession(ctx context.Context, id string) (ports.Session, error
 	return scanSession(s.db.QueryRowContext(ctx, `SELECT `+sessionCols+` FROM sessions WHERE id = ?`, id))
 }
 
+// UpdateSession writes the session, but never makes an ended or failed
+// session live again: a write from a stale copy gets ErrSessionEnded.
 func (s *Store) UpdateSession(ctx context.Context, x ports.Session) error {
-	return s.exec1(ctx, `UPDATE sessions SET status = ?, workspace_url = ?, workspace_token = ?, draft_head = ?, last_seen = ? WHERE id = ?`,
-		x.Status, x.WorkspaceURL, x.WorkspaceToken, x.DraftHead, ts(x.LastSeen), x.ID)
+	terminal := x.Status == ports.SessionEnded || x.Status == ports.SessionFailed
+	err := s.exec1(ctx, `UPDATE sessions SET status = ?, workspace_url = ?, workspace_token = ?, draft_head = ?, last_seen = ?
+		WHERE id = ? AND (status NOT IN (?, ?) OR ?)`,
+		x.Status, x.WorkspaceURL, x.WorkspaceToken, x.DraftHead, ts(x.LastSeen), x.ID, ports.SessionEnded, ports.SessionFailed, terminal)
+	if errors.Is(err, ports.ErrNotFound) {
+		if _, gerr := s.GetSession(ctx, x.ID); gerr == nil {
+			return ports.ErrSessionEnded
+		}
+	}
+	return err
 }
 
 func (s *Store) ActiveSessionFor(ctx context.Context, appID string) (ports.Session, error) {

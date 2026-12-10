@@ -23,13 +23,17 @@ func NewPreview() *Preview { return &Preview{Agents: map[string]*Agent{}} }
 
 func (p *Preview) Ensure(ctx context.Context, c ports.Caller, spec ports.WorkspaceSpec) (ports.Workspace, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.Ensures++
-	if p.EnsureErr != nil {
-		if err := p.EnsureErr(p.Ensures, c); err != nil {
+	n, hook := p.Ensures, p.EnsureErr
+	p.mu.Unlock()
+	// The hook runs unlocked, so a test can block one Ensure while another runs.
+	if hook != nil {
+		if err := hook(n, c); err != nil {
 			return ports.Workspace{}, err
 		}
 	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	id := spec.Ref.ID()
 	if p.Agents[id] == nil {
 		p.Agents[id] = NewAgent()

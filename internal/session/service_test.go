@@ -585,3 +585,76 @@ func TestRound_AfterWorkspaceErrorTreeReuploaded(t *testing.T) {
 		t.Fatalf("tree not re-uploaded: puts %d → %d, files %v", before, ag.PutTrees, slices.Sorted(maps.Keys(ag.Files)))
 	}
 }
+
+// A start that waits for its workspace longer than the heartbeat lease
+// keeps the app: another user cannot take it while it starts.
+func TestStartSession_SlowStartKeepsApp(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.preview.EnsureErr = func(n int, c ports.Caller) error {
+		if n == 1 {
+			close(entered)
+			<-release
+		}
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { _, _, err := e.svc.StartSession(ctx, alice, a.ID); done <- err }()
+	<-entered
+	e.advance(3 * time.Minute)
+	_, _, err := e.svc.StartSession(ctx, bob, a.ID)
+	var le *LockedError
+	if !errors.As(err, &le) || le.Owner != "alice" {
+		t.Fatalf("bob during alice's slow start: %v", err)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A start whose lease another user took while it waited ends taken over
+// and does not come back as a second active session.
+func TestStartSession_TakenOverWhileStartingStaysEnded(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	entered, release := make(chan struct{}), make(chan struct{})
+	e.preview.EnsureErr = func(n int, c ports.Caller) error {
+		if n == 1 {
+			close(entered)
+			<-release
+		}
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { _, _, err := e.svc.StartSession(ctx, alice, a.ID); done <- err }()
+	<-entered
+	e.advance(time.Hour)
+	bobs := e.session(t, bob, a.ID)
+	close(release)
+	err := <-done
+	var se *Error
+	if !errors.As(err, &se) || se.Status != 409 {
+		t.Fatalf("alice's start: %v", err)
+	}
+	if got, _ := e.store.ActiveSessionFor(ctx, a.ID); got.ID != bobs.ID {
+		t.Fatalf("active session %+v, want bob's", got)
+	}
+}
+
+// A message is refused when another session holds the app's lease.
+func TestSendMessage_LeaseHeldElsewhere(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.advance(3 * time.Minute)
+	if _, held, _ := e.store.AcquireLock(ctx, a.ID, "other-session", "bob", LockTTL, e.now); !held {
+		t.Fatal("setup: lease not taken")
+	}
+	_, err := e.svc.SendMessage(ctx, alice, s.ID, "hi")
+	var le *LockedError
+	if !errors.As(err, &le) || le.Owner != "bob" {
+		t.Fatalf("message without the lease: %v", err)
+	}
+}

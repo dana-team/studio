@@ -11,6 +11,8 @@ var (
 	ErrNotFound     = errors.New("not found")
 	ErrExists       = errors.New("already exists")
 	ErrRoundRunning = errors.New("a round is already running")
+	// ErrSessionEnded: the session ended; a write may not make it live again.
+	ErrSessionEnded = errors.New("the session has ended")
 )
 
 // Session statuses.

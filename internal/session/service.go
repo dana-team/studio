@@ -25,6 +25,11 @@ import (
 // LockTTL is how long a session holds its app without a heartbeat.
 const LockTTL = 2 * time.Minute
 
+// startTTL is the lease of a session that is still starting: long enough to
+// wait for its workspace (pulling the image, the preview's readyTimeout),
+// so no one takes the app over mid-start. Activation shortens it to LockTTL.
+const startTTL = 15 * time.Minute
+
 // endWait bounds how long ending a session waits for its round to stop.
 const endWait = 30 * time.Second
 
@@ -315,7 +320,7 @@ func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string
 	}
 
 	sess := ports.Session{ID: newID(), AppID: appID, Owner: c.Username, Status: ports.SessionStarting, CreatedAt: now, LastSeen: now}
-	lock, held, err := s.d.Store.AcquireLock(ctx, appID, sess.ID, c.Username, LockTTL, now)
+	lock, held, err := s.d.Store.AcquireLock(ctx, appID, sess.ID, c.Username, startTTL, now)
 	if err != nil {
 		return ports.Session{}, false, err
 	}
@@ -330,6 +335,9 @@ func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string
 		return ports.Session{}, false, err
 	}
 	conflicts, err := s.prepare(ctx, c, &sess, app)
+	if errors.Is(err, ports.ErrSessionEnded) {
+		return ports.Session{}, false, userErr(http.StatusConflict, "TAKEN_OVER", "another user took this app over while your session was starting")
+	}
 	if err != nil {
 		sess.Status = ports.SessionFailed
 		s.d.Store.UpdateSession(context.Background(), sess)
@@ -372,6 +380,12 @@ func (s *Service) prepare(ctx context.Context, c ports.Caller, sess *ports.Sessi
 	sess.Status, sess.LastSeen = ports.SessionActive, s.d.Now()
 	if err := s.d.Store.UpdateSession(ctx, *sess); err != nil {
 		return nil, err
+	}
+	// From now on the heartbeat keeps the lease.
+	if _, held, err := s.d.Store.AcquireLock(ctx, app.ID, sess.ID, sess.Owner, LockTTL, s.d.Now()); err != nil {
+		return nil, err
+	} else if !held {
+		return nil, ports.ErrSessionEnded
 	}
 	return mr.Conflicts, nil
 }
