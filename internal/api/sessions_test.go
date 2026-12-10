@@ -368,3 +368,52 @@ func TestEvents_CloseStreamsEndsStream(t *testing.T) {
 		t.Fatal("stream still open after CloseStreams")
 	}
 }
+
+// countingReader serves n bytes of a JSON body and counts what was read.
+type countingReader struct {
+	n, read int
+}
+
+func (r *countingReader) Read(p []byte) (int, error) {
+	if r.read >= r.n {
+		return 0, io.EOF
+	}
+	k := min(len(p), r.n-r.read)
+	for i := range k {
+		switch r.read + i {
+		case 0:
+			p[i] = '{'
+		case 1, 6:
+			p[i] = '"'
+		case 2, 3, 4, 5:
+			p[i] = "text"[r.read+i-2]
+		case 7:
+			p[i] = ':'
+		case 8:
+			p[i] = '"'
+		default:
+			p[i] = 'a'
+		}
+	}
+	r.read += k
+	return k, nil
+}
+
+func TestMessages_BodyLimit(t *testing.T) {
+	se := newSessionEnv(t)
+	id := se.startSession(t)
+	for _, path := range []string{"/api/v1/sessions/" + id + "/messages", "/api/v1/clusters/c1/namespaces/ns1/apps"} {
+		body := &countingReader{n: 2 << 20}
+		req := httptest.NewRequest(http.MethodPost, path, body)
+		req.Header.Set("Authorization", "Bearer t-alice")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		se.srv.Engine.ServeHTTP(w, req)
+		if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "TOO_LARGE") {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+		if body.read >= body.n {
+			t.Fatalf("%s: read the whole %d bytes", path, body.read)
+		}
+	}
+}

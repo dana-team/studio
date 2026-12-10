@@ -296,3 +296,17 @@ func TestRepoOps_WaitForAFreeSlot(t *testing.T) {
 		t.Fatalf("after a slot freed: %v", err)
 	}
 }
+
+func TestCommit_UnchangedTreeIsNoCommit(t *testing.T) {
+	p := provider()
+	repo, dir := bareRepo(t)
+	first := commit(t, p, repo, "main", "", map[string]string{"a.txt": "1", "b.txt": "2"})
+	again := commit(t, p, repo, "main", first, map[string]string{"a.txt": "1"})
+	if again != first || headCommit(t, dir, "main").Hash.String() != first {
+		t.Fatalf("an unchanged tree made commit %s (head %s), want %s", again, headCommit(t, dir, "main").Hash, first)
+	}
+	// Deleting a file that does not exist changes nothing either.
+	if sha := commit(t, p, repo, "main", first, nil, "missing.txt"); sha != first {
+		t.Fatalf("got %s", sha)
+	}
+}

@@ -203,3 +203,22 @@ func TestNew_Defaults(t *testing.T) {
 		t.Fatalf("%+v", p.opts)
 	}
 }
+
+func TestStream_LengthFinishMarksTruncated(t *testing.T) {
+	cut := `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"write_file","arguments":"{\"path\":\"a\",\"content\":\"xx"}}]}}]}
+
+data: {"choices":[{"delta":{},"finish_reason":"length"}]}
+
+data: [DONE]
+
+`
+	p := server(t, func(w http.ResponseWriter, r *http.Request) { sse(w, cut) })
+	msg, err := p.Stream(ctx, ports.ChatRequest{Messages: []ports.Message{{Role: "user", Content: "hi"}}}, func(ports.Delta) {})
+	if err != nil || !msg.Truncated || len(msg.ToolCalls) != 1 {
+		t.Fatalf("msg %+v err %v", msg, err)
+	}
+	p = server(t, func(w http.ResponseWriter, r *http.Request) { sse(w, twoToolCalls) })
+	if msg, _ := p.Stream(ctx, ports.ChatRequest{}, func(ports.Delta) {}); msg.Truncated {
+		t.Fatal("a tool_calls finish is not truncated")
+	}
+}

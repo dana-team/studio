@@ -2,6 +2,7 @@
 package portstest
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"maps"
@@ -125,6 +126,9 @@ func (g *Git) Commit(ctx context.Context, r ports.Repo, branch, base string, ch 
 	maps.Copy(tree, ch.Write)
 	for _, p := range ch.Delete {
 		delete(tree, p)
+	}
+	if ok && maps.EqualFunc(tree, b.Tree, bytes.Equal) {
+		return b.Head, nil
 	}
 	g.n++
 	b.Head, b.Tree = fmt.Sprintf("sha%d", g.n), tree

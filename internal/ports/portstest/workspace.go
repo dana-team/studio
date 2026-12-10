@@ -5,6 +5,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 
 	"github.com/dana-team/studio/internal/ports"
 )
@@ -80,6 +81,8 @@ type Agent struct {
 	LinkCount int
 	// PutFileErr, when set, fails every PutFile.
 	PutFileErr error
+	// LogStreams counts Logs calls still following the log.
+	LogStreams atomic.Int32
 }
 
 func NewAgent() *Agent {
@@ -150,6 +153,8 @@ func (a *Agent) PreviewLink(ctx context.Context) (string, error) {
 }
 
 func (a *Agent) Logs(ctx context.Context, onLine func(string)) error {
+	a.LogStreams.Add(1)
+	defer a.LogStreams.Add(-1)
 	a.mu.Lock()
 	lines := slices.Clone(a.LogLines)
 	a.mu.Unlock()

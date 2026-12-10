@@ -16,6 +16,9 @@ type Message struct {
 	Content    string
 	ToolCalls  []ToolCall
 	ToolCallID string
+	// Truncated: the model stopped at its output limit (maxTokens), so the
+	// last tool call's arguments are likely cut off. Never sent to a model.
+	Truncated bool
 }
 
 // ToolCall is a tool the model asked to run, with its JSON arguments.

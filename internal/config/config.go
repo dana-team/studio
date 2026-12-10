@@ -6,8 +6,10 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -70,6 +72,8 @@ type Config struct {
 		MaxSteps         int `yaml:"maxSteps"`
 		MaxCheckAttempts int `yaml:"maxCheckAttempts"`
 		HistoryRounds    int `yaml:"historyRounds"`
+		// MaxRoundDuration bounds one round's wall-clock time (default 20m).
+		MaxRoundDuration time.Duration `yaml:"maxRoundDuration"`
 	} `yaml:"agent"`
 
 	Store       Port `yaml:"store"`
@@ -116,7 +120,11 @@ func Load(path string, env func(string) string) (*Config, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	var c Config
-	if err := yaml.Unmarshal(data, &c); err != nil {
+	// Unknown keys are refused, so a typo is not silently a default.
+	// Adapter options (yaml.Node) are checked by their adapters.
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("config %s: %w", path, err)
 	}
 	c.Env = env
@@ -149,6 +157,9 @@ func (c *Config) defaults() {
 	}
 	if c.Jobs.IdleTimeout == 0 {
 		c.Jobs.IdleTimeout = 15 * time.Minute
+	}
+	if c.Agent.MaxRoundDuration == 0 {
+		c.Agent.MaxRoundDuration = 20 * time.Minute
 	}
 	setInt(&c.Agent.MaxSteps, 60)
 	setInt(&c.Agent.MaxCheckAttempts, 3)

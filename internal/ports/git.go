@@ -44,6 +44,7 @@ type GitProvider interface {
 	// ReadTree returns every file of branch and its head commit.
 	ReadTree(ctx context.Context, repo Repo, branch string) (FileTree, string, error)
 	// Commit applies changes on branch, whose head must still be base ("" for a new branch).
+	// Changes that leave the branch's tree as it is make no commit: base is returned.
 	Commit(ctx context.Context, repo Repo, branch, base string, changes Changes, author Author, message string) (string, error)
 	// Merge merges from into into. With allowConflicts, conflicting files are committed with markers.
 	Merge(ctx context.Context, repo Repo, from, into string, author Author, message string, allowConflicts bool) (MergeResult, error)

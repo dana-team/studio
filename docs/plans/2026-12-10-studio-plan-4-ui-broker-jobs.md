@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–10 done**, plus the web mock backend (added by the user). The chart is Capp-only (user decision 2026-12-10). **Next: Task 11.** Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–11 done**, plus the web mock backend (added by the user). The chart is Capp-only (user decision 2026-12-10). **Next: the final whole-branch review.** Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -402,21 +402,21 @@
 - [x] **Step 4: Verify:** all four suites. Expected: PASS.
 - [x] **Step 5: Commit:** `fix(preview): a taken-over workspace runs as its new owner`
 
-### Task 11: Plan 3's deferred minors
+### Task 11: Plan 3's deferred minors ✅
 
 **Files:**
 - Modify: `internal/agent/agent.go`, `internal/agent/tools.go`, `internal/adapters/model/openai/openai.go`, `internal/adapters/git/gitlab/repo.go`, `internal/config/config.go`, `internal/api/sessions.go`, `internal/api/apps.go`, `docs/deployment.md` (§8.6), and their tests.
 
 Each line below is one test written first, then the fix:
-- [ ] `TestReadGenerated_RefusesUncleanListedPaths`: `functions/../dist/index.js` from the workspace list is ignored.
-- [ ] `TestStream_LengthFinishTellsTheModel`: `finish_reason: "length"` gives the model "your reply was cut at maxTokens; write smaller files", not a JSON error.
-- [ ] `TestRound_WallClockLimit`: `agent.maxRoundDuration` (default 20m) ends the round `step_limit`.
-- [ ] `TestStreaming_RefusedPathNotStreamed`: no `file.streaming` events for a path `Writable` refuses.
-- [ ] `TestCommit_UnchangedTreeIsNoCommit`: an overlay equal to the base gives no new commit, and the round ends committed with an empty sha.
-- [ ] `TestLoad_UnknownKeyRefused`: an unknown key in the YAML config fails startup and names the key.
-- [ ] `TestMessages_BodyLimit`: a 2 MiB POST to `/messages` or `/apps` answers 413 before being read whole.
-- [ ] `TestEndedSession_ReleasesResources`: ending a session (and `ExpireSession`) stops its log goroutine and drops its cached tree.
-- [ ] Commit: `fix: plan 3 deferred minors`
+- [x] `TestReadGenerated_RefusesUncleanListedPaths`: `functions/../dist/index.js` from the workspace list is ignored.
+- [x] `TestStream_LengthFinishTellsTheModel`: `finish_reason: "length"` gives the model "your reply was cut at maxTokens; write smaller files", not a JSON error.
+- [x] `TestRound_WallClockLimit`: `agent.maxRoundDuration` (default 20m) ends the round `step_limit`.
+- [x] `TestStreaming_RefusedPathNotStreamed`: no `file.streaming` events for a path `Writable` refuses.
+- [x] `TestCommit_UnchangedTreeIsNoCommit`: an overlay equal to the base gives no new commit, and the round ends committed with an empty sha.
+- [x] `TestLoad_UnknownKeyRefused`: an unknown key in the YAML config fails startup and names the key.
+- [x] `TestMessages_BodyLimit`: a 2 MiB POST to `/messages` or `/apps` answers 413 before being read whole.
+- [x] `TestEndedSession_ReleasesResources`: ending a session (and `ExpireSession`) stops its log goroutine and drops its cached tree.
+- [x] Commit: `fix: plan 3 deferred minors`
 
 ---
 

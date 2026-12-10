@@ -18,6 +18,8 @@ type turn struct {
 	deltas []ports.Delta
 	msg    ports.Message
 	err    error
+	// block waits for the round's context to end and returns its error.
+	block bool
 }
 
 type fakeModel struct {
@@ -35,6 +37,10 @@ func (m *fakeModel) Stream(ctx context.Context, req ports.ChatRequest, onDelta f
 	m.turns = m.turns[1:]
 	for _, d := range tr.deltas {
 		onDelta(d)
+	}
+	if tr.block {
+		<-ctx.Done()
+		return ports.Message{}, ctx.Err()
 	}
 	return tr.msg, tr.err
 }

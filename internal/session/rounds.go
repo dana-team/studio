@@ -181,7 +181,7 @@ func (s *Service) runRound(ctx context.Context, c ports.Caller, sessionID string
 	cfg := s.d.Config.Agent
 	res, err := agent.Run(ctx, agent.Deps{
 		Model: s.d.Model, Workspace: wsAgent, Template: s.d.Template,
-		Limits: agent.Limits{MaxSteps: cfg.MaxSteps, MaxCheckAttempts: cfg.MaxCheckAttempts, HistoryRounds: cfg.HistoryRounds},
+		Limits: agent.Limits{MaxSteps: cfg.MaxSteps, MaxCheckAttempts: cfg.MaxCheckAttempts, HistoryRounds: cfg.HistoryRounds, MaxRoundDuration: cfg.MaxRoundDuration},
 	}, agent.Round{Request: r.Request, History: history}, files, func(typ string, data any, persist bool) {
 		s.emit(sessionID, typ, data, persist)
 	})
@@ -204,6 +204,10 @@ func (s *Service) runRound(ctx context.Context, c ports.Caller, sessionID string
 	}
 	if err := s.d.Store.ClearOverlay(ctx, sessionID); err != nil {
 		return roundResult{err: err}
+	}
+	if sha == sess.DraftHead {
+		// The overlay equalled the draft: nothing to commit.
+		return roundResult{summary: res.Summary}
 	}
 	s.cacheTree(sessionID, sha, files.Tree())
 	sess.DraftHead = sha

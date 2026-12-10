@@ -74,8 +74,7 @@ func RegisterSessions(srv *Server, svc *session.Service) {
 		var body struct {
 			Text string `json:"text"`
 		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			abort(c, http.StatusBadRequest, "INVALID_BODY", "send {\"text\": \"<your request>\"}")
+		if !bindJSON(c, &body, maxMessageBody, "send {\"text\": \"<your request>\"}") {
 			return
 		}
 		n, err := svc.SendMessage(c.Request.Context(), CallerFrom(c), id(c), body.Text)

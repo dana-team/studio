@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 	"strings"
+	"time"
 
 	"github.com/dana-team/studio/internal/manifest"
 	"github.com/dana-team/studio/internal/ports"
@@ -74,6 +75,8 @@ type Limits struct {
 	MaxSteps         int
 	MaxCheckAttempts int
 	HistoryRounds    int
+	// MaxRoundDuration bounds a round's wall-clock time (default 20m).
+	MaxRoundDuration time.Duration
 }
 
 // Deps are the ports a round uses.
@@ -94,6 +97,9 @@ func (l Limits) withDefaults() Limits {
 	if l.HistoryRounds <= 0 {
 		l.HistoryRounds = 10
 	}
+	if l.MaxRoundDuration <= 0 {
+		l.MaxRoundDuration = 20 * time.Minute
+	}
 	return l
 }
 
@@ -102,6 +108,16 @@ func (l Limits) withDefaults() Limits {
 // the workspace as they happen and are kept when the round fails.
 func Run(ctx context.Context, d Deps, r Round, files Files, emit Emit) (Result, error) {
 	d.Limits = d.Limits.withDefaults()
+	rctx, cancel := context.WithTimeout(ctx, d.Limits.MaxRoundDuration)
+	defer cancel()
+	res, err := run(rctx, d, r, files, emit)
+	if err != nil && ctx.Err() == nil && errors.Is(rctx.Err(), context.DeadlineExceeded) {
+		return Result{}, fmt.Errorf("%w: the round ran longer than %s", ErrStepLimit, d.Limits.MaxRoundDuration)
+	}
+	return res, err
+}
+
+func run(ctx context.Context, d Deps, r Round, files Files, emit Emit) (Result, error) {
 	rn := &runner{d: d, files: files, emit: emit}
 	tree := files.Tree()
 	msgs := []ports.Message{{Role: "system", Content: systemPrompt(d.Template, tree)}}
@@ -122,6 +138,26 @@ func Run(ctx context.Context, d Deps, r Round, files Files, emit Emit) (Result, 
 			return Result{}, fmt.Errorf("%w: %w", ErrModel, err)
 		}
 		reply.Role = "assistant"
+		if reply.Truncated {
+			// The reply hit the output limit: its tool calls are cut off.
+			// None is run; the model is told why, and the history keeps
+			// valid (empty) arguments so the endpoint accepts it again.
+			reply.Truncated = false
+			for i := range reply.ToolCalls {
+				reply.ToolCalls[i].Arguments = "{}"
+			}
+			msgs = append(msgs, reply)
+			if len(reply.ToolCalls) == 0 {
+				msgs = append(msgs, ports.Message{Role: "user", Content: truncatedText})
+			}
+			for _, tc := range reply.ToolCalls {
+				if steps++; steps > d.Limits.MaxSteps {
+					return Result{}, fmt.Errorf("%w: more than %d tool calls", ErrStepLimit, d.Limits.MaxSteps)
+				}
+				msgs = append(msgs, ports.Message{Role: "tool", ToolCallID: tc.ID, Content: truncatedText})
+			}
+			continue
+		}
 		msgs = append(msgs, reply)
 		if len(reply.ToolCalls) == 0 {
 			if idle++; idle > 1 {
@@ -152,10 +188,14 @@ func Run(ctx context.Context, d Deps, r Round, files Files, emit Emit) (Result, 
 	}
 }
 
+// truncatedText answers a reply cut at the model's output limit.
+const truncatedText = "your reply was cut at maxTokens (the model's output limit) before this call was complete, so it was not run; write smaller files: split large files into several, or write a file in parts"
+
 // fileStream follows one write_file call while its arguments stream in.
 type fileStream struct {
-	s    FileStreamer
-	path string
+	s       FileStreamer
+	path    string
+	refused bool
 }
 
 func (rn *runner) streamDelta(streams map[int]*fileStream, dl ports.Delta) {
@@ -167,13 +207,18 @@ func (rn *runner) streamDelta(streams map[int]*fileStream, dl ports.Delta) {
 		fs = &fileStream{}
 		streams[dl.ToolIndex] = fs
 	}
+	if fs.refused {
+		return
+	}
 	p, text := fs.s.Feed(dl.ArgsDelta)
 	if p == "" || text == "" {
 		return
 	}
 	if fs.path == "" {
-		clean, err := CleanPath(p)
+		// Only paths write_file would accept are streamed to the UI.
+		clean, err := rn.writable(p)
 		if err != nil {
+			fs.refused = true
 			return
 		}
 		fs.path = clean
@@ -241,7 +286,9 @@ func (rn *runner) readGenerated(ctx context.Context) error {
 	}
 	tree := rn.files.Tree()
 	for _, p := range listed {
-		if !generated(rn.d.Template.GeneratedPaths(), p) {
+		// The list comes from the workspace: only clean paths are taken
+		// ("functions/../dist/index.js" matches functions/*/dist/index.js).
+		if clean, err := CleanPath(p); err != nil || clean != p || !generated(rn.d.Template.GeneratedPaths(), p) {
 			continue
 		}
 		data, err := rn.d.Workspace.GetFile(ctx, p)

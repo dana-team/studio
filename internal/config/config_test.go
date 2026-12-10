@@ -111,3 +111,31 @@ func TestLoad_RequiresRegistryAndNFS(t *testing.T) {
 		}
 	}
 }
+
+func TestLoad_UnknownKeyRefused(t *testing.T) {
+	for key, body := range map[string]string{
+		"publicUrl":   minimal + "publicUrl: https://typo.example.com\n",
+		"maxStep":     minimal + "agent:\n  maxStep: 5\n",
+		"idleTimeuot": minimal + "jobs:\n  idleTimeuot: 5m\n",
+	} {
+		_, err := Load(write(t, body), noEnv)
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s: got %v", key, err)
+		}
+	}
+	// Adapter options are the adapter's to check.
+	if _, err := Load(write(t, minimal+"model:\n  driver: openai\n  options: { anything: 1 }\n"), noEnv); err != nil {
+		t.Fatal(err)
+	}
+	// The example config has no unknown key.
+	if _, err := Load("../../config/studio.example.yaml", noEnv); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLoad_MaxRoundDurationDefault(t *testing.T) {
+	c, err := Load(write(t, minimal), noEnv)
+	if err != nil || c.Agent.MaxRoundDuration != 20*time.Minute {
+		t.Fatalf("%v %v", c.Agent.MaxRoundDuration, err)
+	}
+}

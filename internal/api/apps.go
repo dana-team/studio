@@ -71,8 +71,7 @@ func RegisterApps(srv *Server, svc *session.Service) {
 		var body struct {
 			Name string `json:"name"`
 		}
-		if err := c.ShouldBindJSON(&body); err != nil {
-			abort(c, http.StatusBadRequest, "INVALID_BODY", "send {\"name\": \"<app name>\"}")
+		if !bindJSON(c, &body, maxSmallBody, "send {\"name\": \"<app name>\"}") {
 			return
 		}
 		a, warnings, err := svc.CreateApp(c.Request.Context(), CallerFrom(c), c.Param("cluster"), c.Param("namespace"), body.Name)

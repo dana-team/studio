@@ -22,8 +22,9 @@ import (
 )
 
 var (
-	alice = ports.Caller{Token: "t-alice", Username: "alice"}
-	bob   = ports.Caller{Token: "t-bob", Username: "bob"}
+	alice     = ports.Caller{Token: "t-alice", Username: "alice"}
+	bob       = ports.Caller{Token: "t-bob", Username: "bob"}
+	svcCaller = ports.Caller{Token: "t-svc", Username: "studio-jobs"}
 )
 
 type env struct {
@@ -709,5 +710,79 @@ func TestAppAccess_ReadsMainsAuth(t *testing.T) {
 	}
 	if _, _, err := e.svc.AppAccess(ctx, "c1/ns1/none"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("unknown app: %v", err)
+	}
+}
+
+// treeCached reports whether the service still holds the session's tree.
+func (e *env) treeCached(id string) bool {
+	e.svc.mu.Lock()
+	defer e.svc.mu.Unlock()
+	_, ok := e.svc.trees[id]
+	return ok
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestEndedSession_ReleasesResources(t *testing.T) {
+	e := newEnv(t)
+	for _, how := range []string{"end", "expire"} {
+		a := e.app(t, "shop-"+how)
+		s := e.session(t, alice, a.ID)
+		ag := e.preview.AgentFor(a.Ref())
+		waitFor(t, "the log stream", func() bool { return ag.LogStreams.Load() == 1 })
+		if _, err := e.svc.File(ctx, alice, s.ID, "rcs-app.yaml"); err != nil {
+			t.Fatal(err)
+		}
+		if !e.treeCached(s.ID) {
+			t.Fatal("tree not cached while the session is active")
+		}
+		switch how {
+		case "end":
+			if err := e.svc.EndSession(ctx, alice, s.ID); err != nil {
+				t.Fatal(err)
+			}
+		case "expire":
+			e.advance(time.Hour)
+			if ended, err := e.svc.ExpireSession(ctx, svcCaller, s, e.now); err != nil || !ended {
+				t.Fatalf("expire: %v %v", ended, err)
+			}
+		}
+		waitFor(t, how+": the log stream to stop", func() bool { return ag.LogStreams.Load() == 0 })
+		if e.treeCached(s.ID) {
+			t.Fatalf("%s: tree still cached", how)
+		}
+	}
+}
+
+// A round that leaves the tree as it was makes no commit.
+func TestRound_UnchangedTreeCommitsNothing(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	b, err := e.svc.File(ctx, alice, s.ID, "rcs-app.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(e.git.Commits)
+	// Changed, then changed back: the overlay holds the file, equal to the base.
+	e.model.Add(portstest.Write("rcs-app.yaml", string(b)+"# x\n"), portstest.Write("rcs-app.yaml", string(b)), portstest.Finish("Nothing changed."))
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "touch it"); err != nil {
+		t.Fatal(err)
+	}
+	r := e.waitRound(t, s.ID, 1)
+	if r.Status != ports.RoundCommitted || r.CommitSHA != "" || len(e.git.Commits) != before {
+		t.Fatalf("round %+v, %d new commits", r, len(e.git.Commits)-before)
+	}
+	if ov, _ := e.store.Overlay(ctx, s.ID); len(ov.Write) != 0 {
+		t.Fatalf("overlay not cleared: %v", ov)
 	}
 }

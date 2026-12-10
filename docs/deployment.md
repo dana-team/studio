@@ -409,7 +409,7 @@ The user who runs the fix needs, in capp-backend: create Secrets and cfunc pools
 
 ## 8. Studio service configuration
 
-Studio reads one YAML file (`studio --config <path>`; every key is shown in [`config/studio.example.yaml`](../config/studio.example.yaml)) plus secrets from environment variables. A secret-looking key (`apiKey`, `token`, `password`, `secret`) under any adapter's `options` is refused at startup.
+Studio reads one YAML file (`studio --config <path>`; every key is shown in [`config/studio.example.yaml`](../config/studio.example.yaml)) plus secrets from environment variables. A secret-looking key (`apiKey`, `token`, `password`, `secret`) under any adapter's `options` is refused at startup. An unknown key fails startup with an error naming it (a typo is never silently a default); keys under a port's `options` are checked by its adapter.
 
 Each integration is a *port* with an adapter chosen by `driver`, and adapter settings under `options`:
 
@@ -422,7 +422,7 @@ store:
 The subsections below (8.2 to 8.9) describe each port's POC adapter; §8.10 installs studio with Helm.
 
 - **Login broker keys and JWKS:** studio signs app login tokens with `STUDIO_APP_AUTH_KEY` and serves the public key at `<publicURL>/.well-known/jwks.json` (§8.12). Generated apps read `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL` and `RCS_AUTH_LOGIN_URL` from it.
-- **Background functions:** added by plan 4 (access sync, idle workspace clean-up).
+- **Background jobs:** workspace cleanup, access sync and publish tracking (§8.13).
 
 ### 8.1 Generated app runtime contract
 
@@ -520,7 +520,7 @@ Any endpoint that speaks the OpenAI `POST <baseURL>/chat/completions` API **with
 |---|---|---|
 | `baseURL` | required | e.g. `https://llm.example.com/v1` (studio appends `/chat/completions`) |
 | `model` | required | the model name the endpoint expects |
-| `maxTokens` | `8192` | per answer; a `write_file` of a large file needs room |
+| `maxTokens` | `8192` | per answer; a `write_file` of a large file needs room. An answer cut at this limit is not run: the agent tells the model to write smaller files |
 | `temperature` | `0.2` | |
 | `timeout` | `10m` | one model call, including the whole stream |
 
@@ -559,6 +559,7 @@ A round is one message from the user. The model edits the app only through studi
 | `agent.maxSteps` | `60` | tool calls in one round; more ends the round as `step_limit` |
 | `agent.maxCheckAttempts` | `3` | `finish` calls whose checks fail before the round ends as `checks_failed` |
 | `agent.historyRounds` | `10` | earlier rounds (request and summary) sent to the model with a new one |
+| `agent.maxRoundDuration` | `20m` | wall-clock time of one round; longer ends it as `step_limit` |
 
 - **What the model may write:** paths are relative, without `..`, `.git`, `node_modules`, a top-level `dist/` or `.data/`, a backslash or a control character, at most 512 bytes. The template refuses its own files (`Dockerfile`, `scripts/`, `server/main.ts` and others, see AGENTS.md rule 1) and build output (`functions/*/dist`). A file is at most 1 MiB. A refused call goes back to the model as an error, and nothing is written.
 - **Checks:** `finish` runs `install` first when `package.json` changed, then `typecheck`, `test` and `build` in order, stopping at the first failure, and then validates `rcs-app.yaml`. On success studio copies the build output (`package-lock.json`, `functions/*/dist/*`) from the workspace into the draft, and the round is committed to `studio/draft`. Each command runs in the workspace with the workspace's own time limit (5 min). The model sees the last 16 KiB of a failed command's output.
@@ -660,7 +661,7 @@ config:
   registry: { host: registry.internal, project: rcs-apps }
   nfs: { server: nfs.internal, exportPath: /exports/rcs-apps, capacity: 1Gi }
   cfunc: { pool: studio-node, flavor: node }
-  agent: { maxSteps: 60, maxCheckAttempts: 3, historyRounds: 10 }
+  agent: { maxSteps: 60, maxCheckAttempts: 3, historyRounds: 10, maxRoundDuration: 20m }
   model:
     driver: openai
     options: { baseURL: https://llm.internal/v1, model: <model name> }
@@ -790,6 +791,8 @@ jobs:
   serviceUser: ""       # only for an LDAP service user
 ```
 
+**Without Fission:** any scheduler that can POST works, e.g. a Kubernetes CronJob per job running `curl -fsS -X POST -H "Authorization: Bearer $STUDIO_JOBS_TOKEN" http://<fullname>.<namespace>.svc/internal/jobs/<job>` with the token from `studio-jobs-token`. Studio's env vars and the RBAC still come from `jobs.enabled: true`; the chart has no switch to leave out the Fission objects yet, so on a cluster without Fission CRDs that alternative needs a chart change.
+
 All of this, the chart's Fission objects included, is **to verify on first deployment**: no cluster or Fission was available when it was written.
 
 ## 9. Verification after install
@@ -883,7 +886,7 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | round ends `auth_expired` | the user's capp-backend token expired during the round | log in again and send the message again; edits are kept |
 | round ends `workspace_error` | the workspace did not answer: not Ready (quota, image pull), or studio cannot reach `workspaceHostname` | `kubectl describe capp studio-ws-<app>`; check studio's egress and CA trust (§8.6, §8.10) |
 | round ends `model_error` | the model endpoint failed, refused tool calls, or the stream broke | studio's log has the endpoint's answer; check §8.5 |
-| round ends `checks_failed` / `step_limit` | the model could not make the checks pass, or kept going | `round.failed` lists the failing check's output; rephrase the request, or raise `agent.maxSteps` (§8.7) |
+| round ends `checks_failed` / `step_limit` | the model could not make the checks pass, or kept going | `round.failed` lists the failing check's output; rephrase the request, or raise `agent.maxSteps` or `agent.maxRoundDuration` (§8.7) |
 | event stream stops every 60 s or so | a proxy closes idle or buffered responses | the route settings of §8.8; the UI reconnects with `Last-Event-ID` |
 | publish answers 412 `PREREQUISITES_MISSING` | `studio-registry`, `studio-git` or the cfunc pool is missing in the namespace | `POST …/prerequisites/fix` (§6) |
 | publish answers 409 `MAIN_CONFLICT` | `main` was changed outside studio in a way that conflicts with the draft | start a session (it merges `main` into the draft) and let the agent resolve it |

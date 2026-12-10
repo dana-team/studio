@@ -333,6 +333,9 @@ func (p *Provider) Commit(ctx context.Context, repo ports.Repo, branch, base str
 	if err != nil {
 		return "", err
 	}
+	if head != nil && tree == head.TreeHash {
+		return current, nil // nothing changed: no empty commit
+	}
 	var parents []plumbing.Hash
 	if head != nil {
 		parents = []plumbing.Hash{head.Hash}

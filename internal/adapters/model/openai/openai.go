@@ -228,7 +228,7 @@ func (p *Provider) Stream(ctx context.Context, req ports.ChatRequest, onDelta fu
 
 	var text strings.Builder
 	calls := map[int]*partialCall{}
-	finished := false
+	finished, truncated := false, false
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64*1024), 8*1024*1024)
 	for sc.Scan() {
@@ -271,6 +271,7 @@ func (p *Provider) Stream(ctx context.Context, req ports.ChatRequest, onDelta fu
 			}
 			if ch.FinishReason != nil && *ch.FinishReason != "" {
 				finished = true
+				truncated = *ch.FinishReason == "length"
 			}
 		}
 	}
@@ -280,7 +281,7 @@ func (p *Provider) Stream(ctx context.Context, req ports.ChatRequest, onDelta fu
 	if !finished {
 		return ports.Message{}, ports.ErrStreamInterrupted
 	}
-	msg := ports.Message{Role: "assistant", Content: text.String()}
+	msg := ports.Message{Role: "assistant", Content: text.String(), Truncated: truncated}
 	idx := make([]int, 0, len(calls))
 	for i := range calls {
 		idx = append(idx, i)

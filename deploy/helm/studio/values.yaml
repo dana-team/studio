@@ -90,6 +90,7 @@ config:
     maxSteps: 60                           # tool calls per round
     maxCheckAttempts: 3                    # finish attempts per round
     historyRounds: 10                      # earlier rounds sent to the model
+    maxRoundDuration: 20m                  # wall-clock limit of one round
 
   # Ports: each names an adapter (driver) and its options.
   store:
