@@ -33,8 +33,8 @@ Each command below is marked **verified** (run while writing this guide, with th
 
 | Component | Runs as | Where | Built from |
 |---|---|---|---|
-| Studio API | Deployment (default) or Capp, one replica, Helm chart `deploy/helm/studio` (§8.10) | studio's namespace | the repository's root `Dockerfile` (§4.4) |
-| Studio web UI + login broker | Deployment or Capp | studio's namespace | `studio/web` (plan 4) |
+| Studio API | a Capp, one replica, Helm chart `deploy/helm/studio` (§8.10) | studio's namespace | the repository's root `Dockerfile` (§4.4) |
+| Studio web UI + login broker | served by the studio binary, in the same Capp | studio's namespace | `studio/web` (plan 4) |
 | Workspace (live preview) | Capp, one per editing session, `minScale: 1` | the user's namespace | `workspace/Dockerfile` (this guide, §4.2) |
 | Generated app | Capp with `imageUpdate` | the user's namespace | the app repo's `Dockerfile`, built by an `ImageBuild` |
 | App functions | cfunc functions (Fission) | the user's namespace | `functions/<name>/dist/index.js` in the app repo |
@@ -569,12 +569,12 @@ These have no options; they decide how studio must be exposed and run.
 - **Creating an app** creates the GitLab project, commits the template to `main` as the user, creates `studio/draft`, and syncs repository access (§8.3). Access sync failures do not stop creation; they come back as `warnings` in the response. A repository that already has a `main` branch with a valid `rcs-app.yaml` is adopted as is. One without it is refused with `409 NOT_AN_APP`.
 - **Starting a session** merges `main` into `studio/draft`, starts the workspace (§8.6) and uploads the draft. If the merge conflicts, the files are committed with conflict markers and the first round asks the agent to resolve them.
 - **Each round** runs in the background with the user's token. On success it commits to `studio/draft` as the user and pushes. A failed round ends with a reason: `step_limit`, `checks_failed`, `model_error`, `auth_expired` (capp-backend answered 401: the user logs in again), `draft_moved` (someone pushed to `studio/draft`; the next round commits on top), `workspace_error`, `cancelled`, `interrupted` (studio restarted mid-round) or `internal_error` (see studio's log). The edits made so far stay in the session either way.
-- **The event stream** `GET /api/v1/sessions/:id/events` is Server-Sent Events. It stays open for the whole session, with a comment line every 15 s. In front of studio, an Ingress or Route must:
+- **The event stream** `GET /api/v1/sessions/:id/events` is Server-Sent Events. It stays open for the whole session, with a comment line every 15 s. Studio's Capp has a request and route timeout of 600 s (Knative's default maximum), so the stream reconnects every 10 minutes. Whatever sits in front of the Capp's route must:
   - not buffer responses (studio sends `X-Accel-Buffering: no`, which ingress-nginx honours);
-  - allow idle reads of at least 60 s (ingress-nginx: `nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"`; an OpenShift Route: `haproxy.router.openshift.io/timeout: 1h`).
+  - allow idle reads of at least 60 s (an OpenShift Route in front: `haproxy.router.openshift.io/timeout: 1h`).
 
   A dropped stream resumes from `Last-Event-ID`, so a timeout costs a reconnect, not events.
-- **Restarts:** on SIGTERM studio closes event streams, lets other requests in flight finish, cancels running rounds (they end `cancelled`, with their edits kept) and exits within 30 s; set `terminationGracePeriodSeconds` to at least 40. A workspace is not deleted on restart, and its session continues after it.
+- **Restarts:** on SIGTERM studio closes event streams, lets other requests in flight finish, cancels running rounds (they end `cancelled`, with their edits kept) and exits within 30 s. Knative gives the pod its revision timeout (600 s) to stop, which covers that. A workspace is not deleted on restart, and its session continues after it.
 - **Workspaces of abandoned sessions:** a session whose tab was closed keeps its workspace until its owner ends it, or another user takes the app over and ends it. Studio cannot delete it on its own: that needs the user's token. To free their quota, delete abandoned ones by hand with `kubectl delete capp studio-ws-<app> -n <namespace>`. Studio recreates the workspace when the app is opened again.
 
 ### 8.9 Publishing: image (`builder`, driver `imagebuild`), app (`runtime`, driver `capp`), login (`appAuth`, driver `broker`)
@@ -617,7 +617,7 @@ A publish that a newer publish or sync of the app replaces before it ends become
 
 ### 8.10 Installing studio with Helm
 
-The chart is in `deploy/helm/studio`. It renders `config` into the ConfigMap `studio.yaml`, so every key of §8.1 to §8.9 is set under `config:` in your values. `scripts/check-helm.sh` lints it and checks what it renders in both modes (verified with Helm 3.21).
+The chart is in `deploy/helm/studio`. It renders `config` into the ConfigMap `studio.yaml`, so every key of §8.1 to §8.9 is set under `config:` in your values. Studio is deployed only as a Capp (container-app-operator); the chart has no Deployment, Service, Ingress or PVC. `scripts/check-helm.sh` lints it and checks what it renders (verified with Helm 3.21).
 
 **1. The Secret** (studio never reads secrets from the config):
 
@@ -637,20 +637,17 @@ kubectl -n rcs-studio create secret generic studio-secrets \
 image:
   repository: registry.internal/rcs-studio/studio   # §4.4
   tag: "<version>"
-deployAs: Deployment            # or Capp (below). Always one replica (spec D12).
 existingSecret: studio-secrets
-persistence:                    # Deployment mode: SQLite on a ReadWriteOnce volume
-  enabled: true
-  size: 1Gi
-ingress:                        # Deployment mode; or expose the Service with a Route
-  enabled: true
-  className: nginx
-  host: studio.example.com
-  tlsSecret: studio-tls
+capp:                           # studio's Capp: one replica, never scaled to zero (spec D12)
+  hostname: studio.apps.example.com   # its route; publicURL must be https://<this>
+  nfs:                          # SQLite store; writable by UID 65532 (§5.4)
+    server: nfs.internal
+    path: /exports/rcs-studio
+    capacity: 1Gi
 trustedCA:                      # a ConfigMap with your internal CA, if GitLab, capp-backend,
   configMap: ""                 # the model endpoint or the ingress use one
 config:
-  publicURL: https://studio.example.com          # required; the URL users open
+  publicURL: https://studio.apps.example.com     # required: https://<capp.hostname>
   cappBackend: { url: https://capp-backend.example.com }
   clusters:
     - name: cluster-a                            # as capp-backend names it
@@ -688,13 +685,12 @@ Every key not shown keeps the chart's default, which is the example config (`con
 
 ```bash
 helm upgrade --install studio deploy/helm/studio -n rcs-studio -f my-values.yaml
-kubectl -n rcs-studio rollout status deploy/studio
+kubectl -n rcs-studio get capp studio -w        # until Ready
 ```
 
 What it creates:
 
-- in Deployment mode: a Deployment (one replica, `Recreate`, `terminationGracePeriodSeconds: 40`, read-only root filesystem, UID 65532), a Service on port 80, a PVC and an optional Ingress (its default annotations turn off buffering and raise the read timeout for the event stream);
-- in Capp mode (`deployAs: Capp`): a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by UID 65532, and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`. **Upgrades in Capp mode:** Knative starts the new revision before the old one stops, so for a moment two studio processes share the store. The newest one claims it at startup; the older one notices within 5 seconds and shuts down (`a newer studio process claimed the store`), and the newer one holds back new rounds for 40 seconds (`STARTING`, 503) so the older one can stop its own. NFS locking must work (§5.4) for that overlap to be safe.
+- a ConfigMap with `studio.yaml`, and a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by UID 65532, and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`. The route serves the web UI, the API, `/app-login` and the JWKS on one origin, which is why the chart refuses a `publicURL` other than `https://<capp.hostname>`. **Upgrades:** Knative starts the new revision before the old one stops, so for a moment two studio processes share the store. The newest one claims it at startup; the older one notices within 5 seconds and shuts down (`a newer studio process claimed the store`), and the newer one holds back new rounds for 40 seconds (`STARTING`, 503) so the older one can stop its own. NFS locking must work (§5.4) for that overlap to be safe.
 
 **Network egress from the studio pod:** capp-backend, GitLab (API and git over HTTPS), the model endpoint, and every `workspaceHostname` (studio calls the workspace agent through the ingress). Studio does not reach the registry or the npm mirror at runtime.
 
@@ -744,7 +740,7 @@ Generated apps log their users in through studio (spec D11). Nothing is configur
 3. **Template against the mirror:** in a copy of `templates/ts-react-hono` with `@rcs/sdk` pinned, run `npm install --registry "$NPM_REGISTRY" && npm test && npm run build`. It should pass with no request leaving the mirror.
 4. **Polling interval:** run `kubectl get cappconfig capp-config -n container-app-operator-system -o jsonpath='{.spec.imageUpdate.pollInterval}'`. It should print `1m`.
 5. **capp-backend identity:** run `curl -H "Authorization: Bearer <token>" https://<backend>/api/v1/auth/whoami`. It should return your username and groups. 501 means the backend is in passthrough mode.
-6. **Studio:** open `publicURL` in a browser. The login page appears; log in with your username and password (or paste a token), and the home page lists your namespaces. Without a browser: `kubectl -n rcs-studio port-forward svc/studio 18080:80`, then `curl -s localhost:18080/readyz` should print `ok`, and `curl -s -H "Authorization: Bearer <token>" localhost:18080/api/v1/me` your username.
+6. **Studio:** open `publicURL` in a browser. The login page appears; log in with your username and password (or paste a token), and the home page lists your namespaces. Without a browser: `curl -s https://<capp.hostname>/readyz` should print `ok`, and `curl -s -H "Authorization: Bearer <token>" https://<capp.hostname>/api/v1/me` your username.
 7. **Namespace prerequisites:** `curl -s -H "Authorization: Bearer $T" $S/api/v1/clusters/<cluster>/namespaces/<ns>/prerequisites` should list `registry-secret`, `git-secret` and `cfunc-pool` as `ok`; `POST …/prerequisites/fix` creates the missing ones (§6).
 
 ### 9.1 End-to-end procedure
@@ -829,7 +825,7 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | round ends `workspace_error` | the workspace did not answer: not Ready (quota, image pull), or studio cannot reach `workspaceHostname` | `kubectl describe capp studio-ws-<app>`; check studio's egress and CA trust (§8.6, §8.10) |
 | round ends `model_error` | the model endpoint failed, refused tool calls, or the stream broke | studio's log has the endpoint's answer; check §8.5 |
 | round ends `checks_failed` / `step_limit` | the model could not make the checks pass, or kept going | `round.failed` lists the failing check's output; rephrase the request, or raise `agent.maxSteps` (§8.7) |
-| event stream stops every 60 s or so | a proxy closes idle or buffered responses | ingress annotations of §8.8; the UI reconnects with `Last-Event-ID` |
+| event stream stops every 60 s or so | a proxy closes idle or buffered responses | the route settings of §8.8; the UI reconnects with `Last-Event-ID` |
 | publish answers 412 `PREREQUISITES_MISSING` | `studio-registry`, `studio-git` or the cfunc pool is missing in the namespace | `POST …/prerequisites/fix` (§6) |
 | publish answers 409 `MAIN_CONFLICT` | `main` was changed outside studio in a way that conflicts with the draft | start a session (it merges `main` into the draft) and let the agent resolve it |
 | publish answers 422 `INVALID_APP` | `spec.auth.enabled: false`, or `spec.service.env` sets `RCS_*` or `PORT` | fix `rcs-app.yaml` in a session and publish again |
@@ -838,4 +834,4 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | create, session or publish answers 403 `EDIT_FORBIDDEN` | the user can read the namespace but not change it | ask a namespace admin for edit rights |
 | publish stays `building` | the ImageBuild has not observed this revision yet, or the BuildRun is queued | `kubectl get imagebuild <app> -o yaml` (`revision`, conditions) |
 | studio pod fails to start with `template … is not packed` | the image was built with `PACK_SKIP_LOCK=1`, or the template folder was replaced | rebuild the image with the SDK on the mirror (§4.4) |
-| studio pod fails with a `store:` or `database is locked` error in Capp mode | the NFS export is not writable by UID 65532, or `journalMode` is `wal` | fix the export permissions; the chart forces `delete` in Capp mode |
+| studio pod fails with a `store:` or `database is locked` error | the NFS export is not writable by UID 65532, or `journalMode` is `wal` | fix the export permissions; the chart forces `delete` |

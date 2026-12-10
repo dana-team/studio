@@ -6,44 +6,22 @@ image:
   pullPolicy: IfNotPresent
 imagePullSecrets: []
 
-# Deployment (default) or Capp. Studio always runs exactly one replica:
-# its SQLite store has one writer and sessions keep running rounds in memory
-# (spec D12).
-deployAs: Deployment
-
 # Secret (created by you) with the keys STUDIO_MODEL_API_KEY,
 # STUDIO_GITLAB_TOKEN, STUDIO_REGISTRY_PASSWORD, STUDIO_GIT_CLONE_TOKEN and
 # STUDIO_APP_AUTH_KEY (the login broker's Ed25519 signing key, PEM).
 existingSecret: studio-secrets
 
-# Deployment mode: the store lives on this ReadWriteOnce volume.
-persistence:
-  enabled: true
-  size: 1Gi
-  storageClass: ""
-
-# Capp mode: the store lives on NFS (journalMode is forced to delete, since
-# WAL is unsafe on NFS), and the Capp gets its own route.
+# Studio runs as a Capp: always one replica (spec D12; its SQLite store has
+# one writer and sessions keep running rounds in memory), never scaled to
+# zero. The store lives on NFS (journalMode is forced to delete, since WAL is
+# unsafe on NFS). The route serves the web UI, the API, /app-login and the
+# JWKS, so config.publicURL must be https://<capp.hostname>.
 capp:
-  hostname: ""            # required in Capp mode, e.g. studio.apps.example.com
+  hostname: ""            # required, e.g. studio.apps.example.com
   nfs:
-    server: ""            # required in Capp mode
-    path: ""              # required in Capp mode, e.g. /exports/rcs-studio
+    server: ""            # required
+    path: ""              # required, e.g. /exports/rcs-studio
     capacity: 1Gi
-
-service:
-  port: 80
-
-# Deployment mode only. The event stream is a long-lived response: keep
-# buffering off and the read timeout long (docs/deployment.md §8.8).
-ingress:
-  enabled: false
-  className: ""
-  host: studio.example.com
-  tlsSecret: ""
-  annotations:
-    nginx.ingress.kubernetes.io/proxy-read-timeout: "3600"
-    nginx.ingress.kubernetes.io/proxy-buffering: "off"
 
 # Optional ConfigMap with a CA bundle (key below) for a private GitLab,
 # capp-backend, model endpoint or ingress CA.
@@ -55,13 +33,10 @@ resources:
   requests: { cpu: 100m, memory: 256Mi }
   limits: { memory: 1Gi }
 
-# Studio exits within 30 s of SIGTERM; give it a margin.
-terminationGracePeriodSeconds: 40
-
 # studio.yaml, rendered into a ConfigMap. Secrets never go here.
 config:
   listen: ":8080"                          # default :8080
-  publicURL: ""                          # required: studio's own URL (login broker issuer)
+  publicURL: ""                          # required: https://<capp.hostname> (login broker issuer)
 
   cappBackend:
     url: https://capp-backend.example.com  # required

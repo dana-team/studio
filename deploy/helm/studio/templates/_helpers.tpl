@@ -19,17 +19,15 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 {{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}
 {{- end -}}
 
-{{- /* studio.yaml: the values' config, with the Capp-mode store on NFS. */ -}}
+{{- /* studio.yaml: the values' config. The store is on NFS, where WAL is unsafe. */ -}}
 {{- define "studio.config" -}}
 {{- $cfg := deepCopy .Values.config -}}
 {{- $_ := required "config.publicURL is required" $cfg.publicURL -}}
-{{- if eq .Values.deployAs "Capp" -}}
 {{- $_ := set $cfg.store.options "journalMode" "delete" -}}
-{{- end -}}
 {{ toYaml $cfg }}
 {{- end -}}
 
-{{- /* The container, shared by the Deployment and the Capp. */ -}}
+{{- /* The Capp's container. */ -}}
 {{- define "studio.container" -}}
 - name: studio
   image: {{ include "studio.image" . }}
