@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–9 done**, plus the web mock backend (added by the user). The chart is Capp-only (user decision 2026-12-10). **Next: Task 10.** Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–10 done**, plus the web mock backend (added by the user). The chart is Capp-only (user decision 2026-12-10). **Next: Task 11.** Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -382,7 +382,7 @@
 - [x] **Step 5: Verify:** all four suites. Expected: PASS.
 - [x] **Step 6: Commit:** `feat(deploy): background jobs as a cron cfunc function`
 
-### Task 10: A takeover gives the preview the new owner's identity
+### Task 10: A takeover gives the preview the new owner's identity ✅
 
 **Files:**
 - Modify: `workspace/src/` (agent route `GET /_ws/info` → `{previewUser, previewGroups}`) + workspace test, `internal/adapters/preview/workspacecapp/provider.go` (+ agent client `Info`) + test, `docs/deployment.md` (§4.2 table, §8.6)
@@ -394,13 +394,13 @@
   - `waitReady` then also waits until `/_ws/info` reports the new user (the old revision keeps answering until Knative switches);
   - the timeout error says "the workspace did not restart for <user>".
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - workspace: `GET /_ws/info reports the preview identity` (and 401 without the token).
   - provider: `TestEnsure_NewOwnerUpdatesIdentityAndWaits`: the fake backend's Capp has alice's env and bob ensures it; expect a PUT whose env holds bob, and `waitReady` polls `/_ws/info` until it says bob.
-- [ ] **Step 2: Run them:** `npm test -w workspace && go test ./internal/adapters/preview/...`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Verify:** all four suites. Expected: PASS.
-- [ ] **Step 5: Commit:** `fix(preview): a taken-over workspace runs as its new owner`
+- [x] **Step 2: Run them:** `npm test -w workspace && go test ./internal/adapters/preview/...`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Verify:** all four suites. Expected: PASS.
+- [x] **Step 5: Commit:** `fix(preview): a taken-over workspace runs as its new owner`
 
 ### Task 11: Plan 3's deferred minors
 

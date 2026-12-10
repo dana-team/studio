@@ -157,6 +157,21 @@ func (a *agentClient) ListFiles(ctx context.Context) ([]string, error) {
 	return out.Files, err
 }
 
+// agentInfo is GET /_ws/info: who the preview runs as.
+type agentInfo struct {
+	PreviewUser   string   `json:"previewUser"`
+	PreviewGroups []string `json:"previewGroups"`
+}
+
+// errOldRevision: the workspace still runs as its previous owner.
+var errOldRevision = errors.New("the workspace still runs as its previous owner")
+
+func (a *agentClient) Info(ctx context.Context) (agentInfo, error) {
+	var out agentInfo
+	err := a.do(ctx, requestTimeout, http.MethodGet, "/_ws/info", nil, &out)
+	return out, err
+}
+
 func (a *agentClient) Exec(ctx context.Context, command string) (ports.ExecResult, error) {
 	body, _ := json.Marshal(map[string]string{"command": command})
 	var out struct {

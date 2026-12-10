@@ -176,7 +176,7 @@ It runs as user `node` and listens on `PORT` (8080).
 | `PORT` | `8080` | listen port |
 | `PROJECT_DIR` | `/workspace/app` | where the app tree lives |
 | `PREVIEW_COOKIE_SECURE` | `true` | `rcs_preview` cookie is `SameSite=None; Secure; Partitioned`, so it works inside Studio's iframe even across sites. Set `false` **only** when the workspace is served over plain HTTP. |
-| `RCS_PREVIEW_USER`, `RCS_PREVIEW_GROUPS` | `preview`, none | the identity the preview app sees (set by studio to the signed-in user) |
+| `RCS_PREVIEW_USER`, `RCS_PREVIEW_GROUPS` | `preview`, none | the identity the preview app sees (set by studio to the signed-in user); the agent reports it at `GET /_ws/info` as `{previewUser, previewGroups}` |
 
 The workspace must be reachable by the user's browser on a hostname (Capp `routeSpec.hostname`) with TLS. Only studio calls `/_ws/*`; the browser reaches everything else only after the one-time link login (`/_rcs/preview-login`).
 
@@ -187,6 +187,7 @@ docker run --rm -d -p 18080:8080 -e WORKSPACE_TOKEN=t -e PREVIEW_COOKIE_SECURE=f
 tar czf - -C templates/ts-react-hono --exclude node_modules --exclude dist --exclude .data . \
   | curl -s -o /dev/null -w '%{http_code}\n' -X PUT -H 'Authorization: Bearer t' --data-binary @- localhost:18080/_ws/tree   # 204
 curl -s -H 'Authorization: Bearer t' localhost:18080/_ws/files                                                           # lists rcs-app.yaml
+curl -s -H 'Authorization: Bearer t' localhost:18080/_ws/info                                                            # {"previewUser":"","previewGroups":[]}
 P=$(curl -s -X POST -H 'Authorization: Bearer t' localhost:18080/_ws/preview-link | sed 's/.*"path":"\([^"]*\)".*/\1/')
 C=$(curl -s -o /dev/null -D - "localhost:18080$P" | grep -i set-cookie | sed 's/^[^:]*: \([^;]*\);.*/\1/')
 curl -s -b "$C" localhost:18080/api/me                                                                                    # {"username":"preview","groups":[]}
@@ -541,13 +542,13 @@ Each app being edited gets one workspace: a Capp `studio-ws-<app>` from the work
 What studio creates, per app:
 
 - Secret `studio-ws-<app>` (Opaque) with `WORKSPACE_TOKEN` (studio's bearer token for `/_ws/*`) and `RCS_DATA_TOKEN`, each 32 random bytes. Created once, read back afterwards; the Capp reads both through `secretKeyRef`, never as plain values.
-- Capp `studio-ws-<app>`: the image, `containerPort: 8080`, `minReplicas = maxReplicas = 1` (it holds the session's files in memory and on its disk, so it must neither scale to zero nor run twice), `size`, route `clusters[].workspaceHostname` with TLS, and env `RCS_APP_ID`, `RCS_AUTH_MODE=preview`, `RCS_PREVIEW_USER`/`RCS_PREVIEW_GROUPS` (the user who started it). An existing workspace Capp is never changed; delete it to pick up a new image or size.
+- Capp `studio-ws-<app>`: the image, `containerPort: 8080`, `minReplicas = maxReplicas = 1` (it holds the session's files in memory and on its disk, so it must neither scale to zero nor run twice), `size`, route `clusters[].workspaceHostname` with TLS, and env `RCS_APP_ID`, `RCS_AUTH_MODE=preview`, `RCS_PREVIEW_USER`/`RCS_PREVIEW_GROUPS` (the user who started it). An existing workspace Capp is reused as it is, with one exception: when another user takes the app over, studio updates the Capp to the new owner's identity (and so also to the configured image and size), then waits until the new revision reports that user at `GET /_ws/info`; the old revision keeps answering until Knative switches. Otherwise delete the Capp to pick up a new image or size.
 
 **DNS and TLS:** `clusters[].workspaceHostname` (it must contain `{app}` and `{namespace}`, e.g. `studio-ws-{app}-{namespace}.apps.cluster-a.example.com`) must resolve to the cluster's ingress and be covered by a certificate the Capp operator can issue (wildcard DNS and cert-manager, as for any Capp with `tlsEnabled`). The user's browser loads the preview from it inside studio's page, and **studio's own pod calls `https://<workspaceHostname>/_ws/*`**, so studio needs egress to the ingress and must trust its CA.
 
 **Quota:** every active session holds one `size` pod (plus Knative's queue-proxy) in the app's namespace until the session ends, or until the `workspace-cleanup` job ends it after `jobs.idleTimeout` without a heartbeat (§8.13). A quota error from capp-backend is shown to the user unchanged.
 
-**Readiness:** studio polls `GET /_ws/files` every 2 s; after `readyTimeout` it reports the Capp's `Ready` condition message (e.g. an image pull error).
+**Readiness:** studio polls `GET /_ws/files` every 2 s (after a takeover, `GET /_ws/info` until it reports the new owner); after `readyTimeout` it reports "no answer from <url>" or "the workspace did not restart for <user>", followed by the Capp's `Ready` condition message (e.g. an image pull error). Workspace images older than plan 4 have no `/_ws/info`: a takeover of such a workspace times out, so roll out the new workspace image before upgrading studio, or delete old workspace Capps.
 
 ### 8.7 The coding agent (`agent`)
 

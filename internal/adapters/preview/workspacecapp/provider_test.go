@@ -30,6 +30,7 @@ type fakeBackend struct {
 	secrets   map[string]map[string]string
 	capps     map[string]map[string]any
 	posts     []string
+	puts      []map[string]any
 	deletes   []string
 	cappError string // body of a 403 returned on Capp create
 }
@@ -76,6 +77,15 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.posts = append(f.posts, "capp "+body["name"].(string))
 		w.WriteHeader(201)
 		io.WriteString(w, `{}`)
+	case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, ns+"/capps/"):
+		name := strings.TrimPrefix(r.URL.Path, ns+"/capps/")
+		if _, ok := f.capps[name]; !ok {
+			notFound()
+			return
+		}
+		f.capps[name] = body
+		f.puts = append(f.puts, body)
+		io.WriteString(w, `{}`)
 	case r.Method == "DELETE":
 		f.deletes = append(f.deletes, r.URL.Path)
 		notFound()
@@ -85,12 +95,20 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 type fakeAgent struct {
-	ready  atomic.Bool
-	tokens sync.Map
+	ready     atomic.Bool
+	tokens    sync.Map
+	infoCalls atomic.Int32
+	// user answers GET /_ws/info's previewUser; nil means 404 (an old image).
+	user func(call int32) string
 }
 
 func (a *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.tokens.Store(r.Header.Get("Authorization"), true)
+	if r.URL.Path == "/_ws/info" && a.user != nil {
+		u := a.user(a.infoCalls.Add(1))
+		json.NewEncoder(w).Encode(map[string]any{"previewUser": u, "previewGroups": []string{}})
+		return
+	}
 	if r.URL.Path == "/_ws/files" && a.ready.Load() {
 		io.WriteString(w, `{"files":[]}`)
 		return
@@ -176,13 +194,65 @@ func TestEnsure_CreatesSecretThenCapp(t *testing.T) {
 func TestEnsure_ReusesExisting(t *testing.T) {
 	f := &fakeBackend{
 		secrets: map[string]map[string]string{"studio-ws-todo": {"WORKSPACE_TOKEN": "tok-1", "RCS_DATA_TOKEN": "d"}},
-		capps:   map[string]map[string]any{"studio-ws-todo": {"name": "studio-ws-todo"}},
+		capps: map[string]map[string]any{"studio-ws-todo": {"name": "studio-ws-todo", "env": []any{
+			map[string]any{"name": "RCS_PREVIEW_USER", "value": "alice"},
+		}}},
 	}
 	agent := &fakeAgent{}
 	agent.ready.Store(true)
 	ws, err := setup(t, f, agent).Ensure(ctx, alice, ports.WorkspaceSpec{Ref: ref, Owner: alice})
-	if err != nil || ws.Token != "tok-1" || len(f.posts) != 0 {
-		t.Fatalf("ws %+v err %v posts %v", ws, err, f.posts)
+	if err != nil || ws.Token != "tok-1" || len(f.posts) != 0 || len(f.puts) != 0 {
+		t.Fatalf("ws %+v err %v posts %v puts %v", ws, err, f.posts, f.puts)
+	}
+}
+
+// A user who takes an app over gets a workspace whose preview runs as them:
+// the Capp is updated, and Ensure waits for the new revision to answer.
+func TestEnsure_NewOwnerUpdatesIdentityAndWaits(t *testing.T) {
+	bob := ports.Caller{Token: "t-bob", Username: "bob", Groups: []string{"team-b"}}
+	f := &fakeBackend{
+		secrets: map[string]map[string]string{"studio-ws-todo": {"WORKSPACE_TOKEN": "tok-1", "RCS_DATA_TOKEN": "d"}},
+		capps: map[string]map[string]any{"studio-ws-todo": {"name": "studio-ws-todo", "env": []any{
+			map[string]any{"name": "RCS_PREVIEW_USER", "value": "alice"},
+		}}},
+	}
+	agent := &fakeAgent{}
+	agent.ready.Store(true)
+	// The old revision keeps answering for a while.
+	agent.user = func(call int32) string {
+		if call < 3 {
+			return "alice"
+		}
+		return "bob"
+	}
+	ws, err := setup(t, f, agent).Ensure(ctx, bob, ports.WorkspaceSpec{Ref: ref, Owner: bob})
+	if err != nil || ws.Token != "tok-1" {
+		t.Fatalf("ws %+v err %v", ws, err)
+	}
+	if len(f.puts) != 1 {
+		t.Fatalf("puts %v", f.puts)
+	}
+	env := envOf(f.puts[0])
+	if env["RCS_PREVIEW_USER"]["value"] != "bob" || env["RCS_PREVIEW_GROUPS"]["value"] != "team-b" {
+		t.Fatalf("env %v", env)
+	}
+	if n := agent.infoCalls.Load(); n < 3 {
+		t.Fatalf("Ensure returned before the workspace ran as bob (%d info calls)", n)
+	}
+}
+
+func TestEnsure_NewOwnerTimesOutWithReason(t *testing.T) {
+	bob := ports.Caller{Token: "t-bob", Username: "bob"}
+	f := &fakeBackend{
+		secrets: map[string]map[string]string{"studio-ws-todo": {"WORKSPACE_TOKEN": "tok-1", "RCS_DATA_TOKEN": "d"}},
+		capps:   map[string]map[string]any{"studio-ws-todo": {"name": "studio-ws-todo", "env": []any{map[string]any{"name": "RCS_PREVIEW_USER", "value": "alice"}}}},
+	}
+	agent := &fakeAgent{}
+	agent.ready.Store(true)
+	agent.user = func(int32) string { return "alice" }
+	_, err := setup(t, f, agent).Ensure(ctx, bob, ports.WorkspaceSpec{Ref: ref, Owner: bob})
+	if !errors.Is(err, ports.ErrWorkspaceNotReady) || !strings.Contains(err.Error(), "the workspace did not restart for bob") {
+		t.Fatalf("got %v", err)
 	}
 }
 

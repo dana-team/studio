@@ -129,9 +129,11 @@ func (p *Provider) cappRequest(spec ports.WorkspaceSpec, host string) capps.Capp
 	}
 }
 
-// Ensure creates the workspace Secret and Capp when missing (an existing
-// Capp is never changed) and waits until the agent answers. capp-backend
-// errors (quota, admission, access) are returned unchanged.
+// Ensure creates the workspace Secret and Capp when missing and waits until
+// the agent answers. An existing Capp is reused as it is, unless its preview
+// runs as another user (the app was taken over): then it is updated to the
+// new owner's identity, and Ensure waits until the new revision serves.
+// capp-backend errors (quota, admission, access) are returned unchanged.
 func (p *Provider) Ensure(ctx context.Context, caller ports.Caller, spec ports.WorkspaceSpec) (ports.Workspace, error) {
 	ref := spec.Ref
 	cl, ok := p.cfg.Cluster(ref.Cluster)
@@ -143,30 +145,55 @@ func (p *Provider) Ensure(ctx context.Context, caller ports.Caller, spec ports.W
 	if err != nil {
 		return ports.Workspace{}, err
 	}
-	_, err = p.backend.GetCapp(ctx, caller, ref.Cluster, ref.Namespace, Name(ref.App))
-	if cappbackend.IsNotFound(err) {
+	wantUser := ""
+	existing, err := p.backend.GetCapp(ctx, caller, ref.Cluster, ref.Namespace, Name(ref.App))
+	switch {
+	case cappbackend.IsNotFound(err):
 		_, err = p.backend.CreateCapp(ctx, caller, ref.Cluster, ref.Namespace, p.cappRequest(spec, host))
 		if cappbackend.IsConflict(err) {
 			err = nil
 		}
+	case err == nil && previewUser(existing.Env) != spec.Owner.Username:
+		_, err = p.backend.UpdateCapp(ctx, caller, ref.Cluster, ref.Namespace, Name(ref.App), p.cappRequest(spec, host))
+		wantUser = spec.Owner.Username
 	}
 	if err != nil {
 		return ports.Workspace{}, err
 	}
 	ws := ports.Workspace{Ref: ref, URL: p.baseURL(host), Token: token}
-	if err := p.waitReady(ctx, caller, ws); err != nil {
+	if err := p.waitReady(ctx, caller, ws, wantUser); err != nil {
 		return ports.Workspace{}, err
 	}
 	ws.URL = "https://" + host
 	return ws, nil
 }
 
-func (p *Provider) waitReady(ctx context.Context, caller ports.Caller, ws ports.Workspace) error {
+func previewUser(env []capps.EnvVar) string {
+	for _, e := range env {
+		if e.Name == "RCS_PREVIEW_USER" {
+			return e.Value
+		}
+	}
+	return ""
+}
+
+// waitReady waits until the agent answers and, when user is set, until it
+// runs as user: after an update the old revision answers until Knative
+// switches to the new one.
+func (p *Provider) waitReady(ctx context.Context, caller ports.Caller, ws ports.Workspace, user string) error {
 	deadline := time.Now().Add(p.opts.ReadyTimeout)
 	agent := newAgentClient(ws.URL, ws.Token, p.hc)
 	for {
 		probe, cancel := context.WithTimeout(ctx, 10*time.Second)
-		_, err := agent.ListFiles(probe)
+		var err error
+		if user == "" {
+			_, err = agent.ListFiles(probe)
+		} else {
+			var info agentInfo
+			if info, err = agent.Info(probe); err == nil && info.PreviewUser != user {
+				err = errOldRevision
+			}
+		}
 		cancel()
 		if err == nil {
 			return nil
@@ -176,10 +203,13 @@ func (p *Provider) waitReady(ctx context.Context, caller ports.Caller, ws ports.
 		}
 		if time.Now().After(deadline) {
 			reason := "no answer from " + ws.URL
+			if user != "" {
+				reason = "the workspace did not restart for " + user
+			}
 			if c, err := p.backend.GetCapp(ctx, caller, ws.Ref.Cluster, ws.Ref.Namespace, Name(ws.Ref.App)); err == nil {
 				for _, cond := range c.Status.Conditions {
 					if cond.Type == "Ready" && cond.Message != "" {
-						reason = cond.Message
+						reason += ": " + cond.Message
 					}
 				}
 			}

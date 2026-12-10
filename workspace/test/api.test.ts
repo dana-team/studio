@@ -56,6 +56,17 @@ afterEach(async () => {
 });
 
 describe("workspace agent", () => {
+  it("GET /_ws/info reports the preview identity", async () => {
+    await agent.close();
+    agent = createAgent({ projectDir, token: TOKEN, commands: {}, devCommand: DEV, identity: { user: "bob", groups: ["team-a", "team-b"] } });
+    await new Promise<void>((r) => agent.server.listen(0, "127.0.0.1", r));
+    base = `http://127.0.0.1:${(agent.server.address() as AddressInfo).port}`;
+    expect((await fetch(`${base}/_ws/info`)).status).toBe(401);
+    const res = await fetch(`${base}/_ws/info`, { headers: auth });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ previewUser: "bob", previewGroups: ["team-a", "team-b"] });
+  });
+
   it("401 without token", async () => {
     expect((await fetch(`${base}/_ws/files`)).status).toBe(401);
     expect((await fetch(`${base}/_ws/files`, { headers: { authorization: "Bearer nope" } })).status).toBe(401);

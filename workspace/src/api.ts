@@ -17,6 +17,12 @@ export interface AgentOptions {
   commands: Record<string, string[]>;
   devCommand: string[];
   preview?: PreviewOptions;
+  /**
+   * Who the preview runs as (RCS_PREVIEW_USER and RCS_PREVIEW_GROUPS, which
+   * the app's dev server inherits). GET /_ws/info reports it, so studio can
+   * tell when a workspace updated for a new owner is serving. Default: the env.
+   */
+  identity?: { user: string; groups: string[] };
 }
 
 export interface Agent {
@@ -76,6 +82,10 @@ export function createAgent(opts: AgentOptions): Agent {
   if (!opts.token) throw new Error("workspace agent: WORKSPACE_TOKEN must be set");
   mkdirSync(opts.projectDir, { recursive: true });
   const root = realpathSync(opts.projectDir);
+  const identity = opts.identity ?? {
+    user: process.env.RCS_PREVIEW_USER ?? "",
+    groups: (process.env.RCS_PREVIEW_GROUPS ?? "").split(",").filter(Boolean),
+  };
   const dev = new DevProcess(opts.devCommand, root);
   dev.start();
   const preview = new Preview(opts.preview);
@@ -141,6 +151,8 @@ export function createAgent(opts: AgentOptions): Agent {
       }
       case "GET /_ws/files":
         return send(res, 200, { files: await listFiles(root) });
+      case "GET /_ws/info":
+        return send(res, 200, { previewUser: identity.user, previewGroups: identity.groups });
       case "POST /_ws/exec": {
         let command: unknown;
         try {
