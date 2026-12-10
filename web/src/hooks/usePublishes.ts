@@ -17,11 +17,12 @@ export function publishesKey(cluster: string, ns: string, app: string) {
   return ["publishes", cluster, ns, app] as const;
 }
 
-export function usePublishes(cluster: string, ns: string, app: string) {
+export function usePublishes(cluster: string, ns: string, app: string, enabled = true) {
   const base = appPath(cluster, ns, app);
   const queryClient = useQueryClient();
   const list = useQuery({
     queryKey: publishesKey(cluster, ns, app),
+    enabled,
     queryFn: () => api<Items<Publish>>(`${base}/publishes`).then((r) => r.items),
   });
   const active = (list.data ?? []).filter(isActive);

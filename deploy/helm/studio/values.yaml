@@ -85,6 +85,7 @@ config:
 
   jobs:
     idleTimeout: 15m                       # default 15m; abandoned sessions end after this (with jobs.enabled)
+    serviceUser: ""                        # an LDAP service user for the jobs; its password is STUDIO_SERVICE_PASSWORD in existingSecret
 
   agent:
     maxSteps: 60                           # tool calls per round

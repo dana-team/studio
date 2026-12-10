@@ -1,4 +1,5 @@
-{{- if and .Values.jobs.enabled .Values.jobs.serviceAccount.create }}
+{{- $user := .Values.config.jobs.serviceUser }}
+{{- if and .Values.jobs.enabled .Values.jobs.serviceAccount.create (not $user) }}
 # Studio's service identity for the background jobs (§8.13): its token is
 # studio's STUDIO_SERVICE_TOKEN, which capp-backend forwards to Kubernetes.
 # Only the job runner uses it; no interactive route can.
@@ -59,7 +60,14 @@ roleRef:
   kind: ClusterRole
   name: studio-jobs-{{ .Release.Namespace }}
 subjects:
+  {{- if $user }}
+  # The LDAP service user, as capp-backend presents it to Kubernetes.
+  - kind: User
+    apiGroup: rbac.authorization.k8s.io
+    name: {{ $user }}
+  {{- else }}
   - kind: ServiceAccount
     name: {{ .Values.jobs.serviceAccount.name }}
     namespace: {{ .Release.Namespace }}
+  {{- end }}
 {{- end }}

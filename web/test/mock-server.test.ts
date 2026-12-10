@@ -96,7 +96,7 @@ describe("mock backend", () => {
     const token = await login();
     const created = await call("POST", `${NS}/team-a/apps`, { token, json: { name: "todo" } });
     expect(created.status).toBe(201);
-    expect(created.body.app).toMatchObject({ id: "cluster-a/team-a/todo", name: "todo", createdBy: "alice" });
+    expect(created.body.app).toMatchObject({ id: "cluster-a/team-a/todo", name: "todo", createdBy: "alice", appUrl: "https://todo-team-a.apps.mock" });
     expect((await call("POST", `${NS}/team-a/apps`, { token, json: { name: "todo" } })).body.error.code).toBe("NAME_TAKEN");
     expect((await call("POST", `${NS}/team-a/apps`, { token, json: { name: "Bad_Name" } })).body.error.code).toBe("INVALID_NAME");
     const ro = await call("POST", `${NS}/shared/apps`, { token, json: { name: "x" } });

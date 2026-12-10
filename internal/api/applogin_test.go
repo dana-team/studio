@@ -98,3 +98,14 @@ func TestJWKS_Public(t *testing.T) {
 		t.Fatalf("%d %v", code, body)
 	}
 }
+
+// Only a refusal from capp-backend means "not allowed"; an outage is an
+// outage (final review, M2 re-graded).
+func TestAppLogin_BackendErrorIsNotNotAllowed(t *testing.T) {
+	se := appLoginEnv(t)
+	se.backend.nsDown.Store(true)
+	code, body := appLogin(se, "t-alice", "c1/ns1/shop", goodState)
+	if code < 500 || errCode(body) == "NOT_ALLOWED" {
+		t.Fatalf("%d %v", code, body)
+	}
+}

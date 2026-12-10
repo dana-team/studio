@@ -122,6 +122,13 @@ func TestAppRoutes(t *testing.T) {
 	if code, body := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps/shop", "t-alice", ""); code != 200 || body["cloneUrl"] == "" {
 		t.Fatalf("get %d %v", code, body)
 	}
+	// Where the published app is served (final review, I4).
+	if _, body := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps/shop", "t-alice", ""); body["appUrl"] != "https://shop.apps.example.com" {
+		t.Fatalf("appUrl %v", body["appUrl"])
+	}
+	if _, body := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps", "t-alice", ""); body["items"].([]any)[0].(map[string]any)["appUrl"] != "https://shop.apps.example.com" {
+		t.Fatalf("list appUrl %v", body)
+	}
 	if code, _ := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps/nope", "t-alice", ""); code != 404 {
 		t.Fatalf("missing app %d", code)
 	}

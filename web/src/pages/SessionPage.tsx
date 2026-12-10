@@ -10,6 +10,7 @@ import { ChatPane } from "../components/ChatPane";
 import { FilesPane } from "../components/FilesPane";
 import { PreviewPane } from "../components/PreviewPane";
 import { useHeartbeat } from "../hooks/useHeartbeat";
+import { usePublishes } from "../hooks/usePublishes";
 import { useSessionEvents } from "../hooks/useSessionEvents";
 import { explain } from "../lib/messages";
 
@@ -47,13 +48,18 @@ export function SessionPage() {
     [queryClient, id],
   );
   const { view } = useSessionEvents(id, onEvent);
+  const { publishes, refresh: refreshPublishes } = usePublishes(cluster, namespace, appName, !!appName);
+  const live = publishes.some((p) => p.phase === "live");
   const ended = view.ended !== undefined || session.data?.status === "ended";
   const { lockedBy } = useHeartbeat(id, !!session.data && !ended);
   const readOnly = ended || lockedBy !== undefined;
 
   const send = useMutation({ mutationFn: (text: string) => api<{ round: number }>(`${base}/messages`, { method: "POST", json: { text } }) });
   const cancel = useMutation({ mutationFn: () => api(`${base}/cancel`, { method: "POST" }) });
-  const publish = useMutation({ mutationFn: () => api<Publish>(`${appPath(cluster, namespace, appName)}/publish`, { method: "POST" }) });
+  const publish = useMutation({
+    mutationFn: () => api<Publish>(`${appPath(cluster, namespace, appName)}/publish`, { method: "POST" }),
+    onSettled: () => void refreshPublishes(),
+  });
   const end = useMutation({
     mutationFn: () => api(base, { method: "DELETE" }),
     onSuccess: () => navigate(`/c/${cluster}/ns/${namespace}/apps/${appName}`),
@@ -81,6 +87,11 @@ export function SessionPage() {
         {app.data && (
           <a href={app.data.webUrl} target="_blank" rel="noreferrer" className="text-neutral-600 underline">
             GitLab project
+          </a>
+        )}
+        {app.data && live && (
+          <a href={app.data.appUrl} target="_blank" rel="noreferrer" className="text-neutral-600 underline">
+            Open the app
           </a>
         )}
         <span className="ml-auto" />

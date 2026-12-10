@@ -54,11 +54,20 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
         secretKeyRef:
           name: {{ .Values.jobs.existingSecret }}
           key: STUDIO_JOBS_TOKEN
+    {{- if .Values.config.jobs.serviceUser }}
+    # An LDAP service user (config.jobs.serviceUser) logs in with its password.
+    - name: STUDIO_SERVICE_PASSWORD
+      valueFrom:
+        secretKeyRef:
+          name: {{ .Values.existingSecret }}
+          key: STUDIO_SERVICE_PASSWORD
+    {{- else }}
     - name: STUDIO_SERVICE_TOKEN
       valueFrom:
         secretKeyRef:
           name: studio-jobs-sa-token
           key: token
+    {{- end }}
     {{- end }}
     {{- if .Values.trustedCA.configMap }}
     # Go adds this file to the roots it reads from /etc/ssl/certs.

@@ -31,6 +31,7 @@ export const shopApp = {
   createdBy: "alice",
   createdAt: "2026-12-10T10:00:00Z",
   functions: [],
+  appUrl: "https://shop-team-a.apps.example.com",
 };
 
 export function publish(id: string, phase: string, extra: Record<string, unknown> = {}) {

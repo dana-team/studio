@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setToken } from "../src/api/auth";
 import { SessionPage } from "../src/pages/SessionPage";
-import { jsonResponse, routeFetch, shopApp } from "./helpers";
+import { jsonResponse, publish, routeFetch, shopApp } from "./helpers";
 import { renderRoutes } from "./render";
 
 const S = "/api/v1/sessions/s1";
@@ -33,6 +33,7 @@ function routes(stream: ReturnType<typeof controlledStream>, extra: Record<strin
     [`POST ${S}/preview-link`]: () => jsonResponse({ url: PREVIEW }),
     [`GET ${S}/files`]: () => jsonResponse({ items: ["rcs-app.yaml", "web/src/App.tsx"] }),
     "GET /api/v1/clusters/c1/namespaces/team-a/apps/shop": () => jsonResponse(shopApp),
+    "GET /api/v1/clusters/c1/namespaces/team-a/apps/shop/publishes": () => jsonResponse({ items: [] }),
     ...extra,
   });
 }
@@ -90,5 +91,15 @@ describe("SessionPage", () => {
     act(() => stream.push("session.ended", { reason: "taken_over" }));
     expect(await screen.findByText(/took this app over|session has ended/i)).toBeTruthy();
     expect(box.disabled).toBe(true);
+  });
+  it("links the published app once a publish is live", async () => {
+    const stream = controlledStream();
+    vi.stubGlobal(
+      "fetch",
+      routes(stream, { "GET /api/v1/clusters/c1/namespaces/team-a/apps/shop/publishes": () => jsonResponse({ items: [publish("p0", "live")] }) }),
+    );
+    renderRoutes("/sessions/s1", { "/sessions/:id": <SessionPage /> });
+    const link = await screen.findByRole("link", { name: /open the app/i });
+    expect(link.getAttribute("href")).toBe(shopApp.appUrl);
   });
 });

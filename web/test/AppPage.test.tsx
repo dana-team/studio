@@ -28,6 +28,20 @@ describe("AppPage", () => {
     vi.unstubAllGlobals();
   });
 
+  it("links the published app once a publish is live", async () => {
+    vi.stubGlobal("fetch", routeFetch(base));
+    page();
+    const link = await screen.findByRole("link", { name: /open the app/i });
+    expect(link.getAttribute("href")).toBe("https://shop-team-a.apps.example.com");
+  });
+
+  it("no app link before the first live publish", async () => {
+    vi.stubGlobal("fetch", routeFetch({ ...base, [`GET ${APP}/publishes`]: () => jsonResponse({ items: [publish("p0", "building")] }) }));
+    page();
+    await screen.findByText("shop-team-a.apps.example.com");
+    expect(screen.queryByRole("link", { name: /open the app/i })).toBeNull();
+  });
+
   it("open editor goes to the session", async () => {
     vi.stubGlobal("fetch", routeFetch({ ...base, [`POST ${APP}/sessions`]: () => jsonResponse({ id: "sess-1", status: "ready" }, 201) }));
     page();

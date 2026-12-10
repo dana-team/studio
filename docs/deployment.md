@@ -735,6 +735,7 @@ Generated apps log their users in through studio (spec D11). Nothing is configur
 
 **Limits:**
 - Access taken away from a user lasts in an app until their token expires (at most `sessionTTL`).
+- Studio reads an app's `allowedUsers`/`allowedGroups` from main at most once a minute per app, so a change to them applies to new logins within a minute.
 - Rotating the key logs every app user out once.
 
 **Audit:** studio logs `app login` with the app and the user, never the token.
@@ -751,17 +752,18 @@ Some work needs no user present. Studio runs it as three jobs, each triggered fr
 
 **Studio's service credential.** The jobs act as studio itself, never as a user. That identity is used by the job runner (`internal/jobs`) and by nothing else: no `/api/v1` route can reach it, and the jobs token is not a capp-backend token (`/api/v1/me` with it answers 401). Give it one of:
 
-- **`STUDIO_SERVICE_TOKEN`:** a long-lived token capp-backend accepts, such as a ServiceAccount token in `openshift` mode. Studio resolves its identity through `whoami` once.
-- **`jobs.serviceUser` + `STUDIO_SERVICE_PASSWORD`:** an LDAP service user, logged in through capp-backend's login and logged in again a minute before its token expires.
+- **`STUDIO_SERVICE_TOKEN`:** a long-lived token capp-backend accepts, such as a ServiceAccount token in `openshift` mode (not `passthrough`, which studio does not support, §8.11). Studio resolves its identity through `whoami` once.
+- **`config.jobs.serviceUser` + `STUDIO_SERVICE_PASSWORD`:** an LDAP service user, logged in through capp-backend's login and logged in again a minute before its token expires.
 
 With `STUDIO_JOBS_TOKEN` set and neither credential, studio refuses to start.
 
 **Installing the scheduler with the chart** (`jobs.enabled: true`). The chart then adds, in studio's namespace:
 
-- a Fission Environment, Package and Function `studio-jobs`, whose code is `deploy/helm/studio/files/jobs.js` (no packages; Node ≥ 20 `fetch`). It reads studio's URL from ConfigMap `studio-jobs` (default `http://<fullname>.<namespace>.svc`, the Capp's cluster-local address; override with `jobs.url`) and the token from Secret `studio-jobs-token`, and posts `/internal/jobs/<job>`;
-- three TimeTriggers `studio-jobs-workspace-cleanup` (`*/5 * * * *`), `studio-jobs-access-sync` (`17 * * * *`) and `studio-jobs-publish-tracking` (`*/2 * * * *`), set by `jobs.schedules`. The function takes the job from the trigger's name. There is **no HTTPTrigger**: nothing outside the cluster can call the function;
-- ServiceAccount `studio-jobs`, its token Secret `studio-jobs-sa-token` (studio's `STUDIO_SERVICE_TOKEN`), and ClusterRole and ClusterRoleBinding `studio-jobs-<namespace>` with the verbs above (`jobs.serviceAccount.create`, `jobs.rbac.create`; turn them off to bring your own, then create `studio-jobs-sa-token` with key `token` yourself);
-- env `STUDIO_JOBS_TOKEN` and `STUDIO_SERVICE_TOKEN` on studio's container.
+- a Fission Environment, Package and Function `studio-jobs`, whose code is `deploy/helm/studio/files/jobs.js` (no packages; Node ≥ 20 `fetch`). It reads studio's URL from ConfigMap `studio-jobs` (default `http://<fullname>.<namespace>.svc`, the Capp's cluster-local address; override with `jobs.url`) and the token from the Secret `jobs.existingSecret` (default `studio-jobs-token`; it finds the key `STUDIO_JOBS_TOKEN` whatever the Secret's name), and posts `/internal/jobs/<job>`;
+- three TimeTriggers `studio-jobs-workspace-cleanup` (`*/5 * * * *`), `studio-jobs-access-sync` (`17 * * * *`) and `studio-jobs-publish-tracking` (`*/2 * * * *`), set by `jobs.schedules`. The function takes the job from the trigger's name. There is **no HTTPTrigger**: nothing outside the cluster can call the function. Studio's `/internal/jobs/*` endpoint itself is served on the Capp's public route too, protected only by the 256-bit token;
+- without `config.jobs.serviceUser`: ServiceAccount `studio-jobs` and its token Secret `studio-jobs-sa-token` (studio's `STUDIO_SERVICE_TOKEN`; `jobs.serviceAccount.create: false` to bring your own, then create `studio-jobs-sa-token` with key `token` yourself);
+- ClusterRole and ClusterRoleBinding `studio-jobs-<namespace>` with the verbs below, bound to that ServiceAccount, or to the user `config.jobs.serviceUser` when it is set (`jobs.rbac.create: false` to bring your own);
+- env `STUDIO_JOBS_TOKEN`, and `STUDIO_SERVICE_TOKEN` or, with `config.jobs.serviceUser`, `STUDIO_SERVICE_PASSWORD` from `existingSecret`, on studio's container.
 
 Steps:
 
@@ -779,11 +781,11 @@ Steps:
 
 4. Check a run by hand: `fission fn test --name studio-jobs -n rcs-studio` gives 400 (no timer name), and `kubectl -n rcs-studio logs` of the Fission pool shows a `studio job <name>: 200 …` line every few minutes.
 
-A `serviceAccount` token is honored by capp-backend only in the auth modes that forward a Kubernetes token (`openshift`, `passthrough`); with an LDAP-only capp-backend, set `jobs.serviceAccount.create: false`, create `studio-jobs-sa-token` empty, and use `config.jobs.serviceUser` with `STUDIO_SERVICE_PASSWORD` in `studio-secrets` instead.
+A ServiceAccount token works only when capp-backend forwards a Kubernetes token (`openshift` mode). With an LDAP-only capp-backend, set `config.jobs.serviceUser` to the service user and add its password to `studio-secrets` as `STUDIO_SERVICE_PASSWORD`: the chart then makes no ServiceAccount and binds the ClusterRole to that user (as capp-backend names it to Kubernetes: **to verify**).
 
-**What the credential may do** (grant exactly this):
-- Kubernetes authorization mode (capp-backend forwards the identity): get, list and delete on Capps; delete on Secrets; get on ImageBuilds; get on namespaces and RoleBindings, in every namespace that has apps.
-- capp-backend's policy mode: a policy subject with only those verbs.
+**What the credential may do.** The jobs need: get, list and delete on Capps; delete on Secrets; get on ImageBuilds; get on namespaces; get and list on RoleBindings, in every namespace that has apps.
+- The chart grants these with a **ClusterRoleBinding**, so in practice the credential may delete **any Capp and any Secret in every namespace**, studio's own `studio-secrets` included. Treat its token or password as a cluster-wide credential. To narrow it, set `jobs.rbac.create: false` and bind the same ClusterRole with a RoleBinding in each namespace that has apps instead (new namespaces then need one too).
+- capp-backend's policy mode: a policy subject with only those verbs, in those namespaces.
 
 ```yaml
 jobs:

@@ -45,6 +45,16 @@ test("posts the timer's job with the mounted token", async () => {
   rmSync(root, { recursive: true });
 });
 
+// jobs.existingSecret may name any Secret: the function finds the token by its key.
+test("a Secret with another name works", async () => {
+  rmSync(join(root, "secrets"), { recursive: true });
+  mkdirSync(join(root, "secrets/rcs-studio/my-jobs"), { recursive: true });
+  writeFileSync(join(root, "secrets/rcs-studio/my-jobs/STUDIO_JOBS_TOKEN"), "other\n");
+  const r = await handler(ctx("studio-jobs-access-sync"));
+  assert.equal(r.status, 200);
+  assert.deepEqual(calls, [{ method: "POST", url: "/internal/jobs/access-sync", auth: "Bearer other" }]);
+});
+
 test("an unknown timer name is a 400 without a call", async () => {
   for (const name of [undefined, "other-timer", "studio-jobs-../../x", "studio-jobs-drop-tables"]) {
     const r = await handler(ctx(name));

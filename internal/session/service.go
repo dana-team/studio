@@ -88,6 +88,15 @@ type Service struct {
 	logs    map[string]context.CancelFunc
 	trees   map[string]cachedTree
 	closed  bool
+
+	// access caches each app's login rules (AppAccess), by app id.
+	accessMu sync.Mutex
+	access   map[string]cachedAccess
+}
+
+type cachedAccess struct {
+	auth    manifest.Auth
+	expires time.Time
 }
 
 type runningRound struct {
@@ -103,7 +112,8 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Service{d: d, bus: newBus(), running: map[string]*runningRound{}, logs: map[string]context.CancelFunc{}, trees: map[string]cachedTree{}}
+	return &Service{d: d, bus: newBus(), running: map[string]*runningRound{}, logs: map[string]context.CancelFunc{}, trees: map[string]cachedTree{},
+		access: map[string]cachedAccess{}}
 }
 
 // Close cancels running rounds and log forwarding and waits for the rounds.
@@ -614,12 +624,25 @@ func (s *Service) startLogs(sess ports.Session, app ports.App) {
 	}()
 }
 
+// appAccessTTL: an app's login rules are read from main at most this often.
+const appAccessTTL = time.Minute
+
 // AppAccess is the app and its login rules (spec.auth of main's
 // rcs-app.yaml, the published version) for the login broker.
 func (s *Service) AppAccess(ctx context.Context, appID string) (ports.App, manifest.Auth, error) {
 	app, err := s.d.Store.GetApp(ctx, appID)
 	if err != nil {
 		return ports.App{}, manifest.Auth{}, err
+	}
+	// App users far outnumber editors, and a git read fetches the whole
+	// repository under the git adapter's few slots: the rules are read at
+	// most once per appAccessTTL, so a change to them applies within it.
+	now := s.d.Now()
+	s.accessMu.Lock()
+	c, ok := s.access[appID]
+	s.accessMu.Unlock()
+	if ok && now.Before(c.expires) {
+		return app, c.auth, nil
 	}
 	tree, _, err := s.d.Git.ReadTree(ctx, repoOf(app), ports.BranchMain)
 	if err != nil {
@@ -629,5 +652,13 @@ func (s *Service) AppAccess(ctx context.Context, appID string) (ports.App, manif
 	if err != nil {
 		return ports.App{}, manifest.Auth{}, fmt.Errorf("app %s: main's rcs-app.yaml: %w", appID, err)
 	}
+	s.accessMu.Lock()
+	for id, x := range s.access { // drop expired entries
+		if !now.Before(x.expires) {
+			delete(s.access, id)
+		}
+	}
+	s.access[appID] = cachedAccess{auth: m.Spec.Auth, expires: now.Add(appAccessTTL)}
+	s.accessMu.Unlock()
 	return app, m.Spec.Auth, nil
 }

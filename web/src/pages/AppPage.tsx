@@ -26,6 +26,7 @@ export function AppPage() {
     onSettled: () => refresh(),
   });
   const error = edit.error ?? publish.error ?? app.error;
+  const live = publishes.some((p) => p.phase === "live");
   const busy = edit.isPending || publish.isPending;
 
   return (
@@ -67,6 +68,17 @@ export function AppPage() {
               <a className="underline" href={app.data.webUrl} target="_blank" rel="noreferrer">
                 {app.data.webUrl}
               </a>
+            </dd>
+            <dt className="text-neutral-500">Address</dt>
+            <dd className="flex flex-wrap gap-x-3">
+              <span>{app.data.appUrl.replace(/^https:\/\//, "")}</span>
+              {live ? (
+                <a className="underline" href={app.data.appUrl} target="_blank" rel="noreferrer">
+                  Open the app
+                </a>
+              ) : (
+                <span className="text-neutral-500">served there once a publish is live</span>
+              )}
             </dd>
             <dt className="text-neutral-500">Created by</dt>
             <dd>{app.data.createdBy}</dd>

@@ -11,6 +11,8 @@ export interface App {
   createdBy: string;
   createdAt: string;
   functions: string[];
+  /** Where the published app is served. */
+  appUrl: string;
 }
 
 export interface Session {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/dana-team/studio/internal/cappbackend"
 	"github.com/dana-team/studio/internal/manifest"
 	"github.com/dana-team/studio/internal/ports"
 	"github.com/dana-team/studio/internal/session"
@@ -71,7 +72,13 @@ func RegisterAppLogin(srv *Server, svc *session.Service, b ports.LoginBroker) {
 				return
 			}
 			if err := s.checkNamespace(c, app.Cluster, app.Namespace); err != nil {
-				abort(c, http.StatusForbidden, "NOT_ALLOWED", "you are not allowed to use this app")
+				// Only a refusal means "not allowed"; an outage or an expired
+				// token is reported as what it is.
+				if cappbackend.IsForbidden(err) || cappbackend.IsNotFound(err) {
+					abort(c, http.StatusForbidden, "NOT_ALLOWED", "you are not allowed to use this app")
+				} else {
+					abortErr(c, err)
+				}
 				return
 			}
 		}

@@ -705,6 +705,7 @@ func TestAppAccess_ReadsMainsAuth(t *testing.T) {
 	}
 	tree["rcs-app.yaml"] = b
 	e.git.SetBranch(ref("shop"), ports.BranchMain, tree)
+	e.advance(appAccessTTL + time.Second) // the rules are cached that long
 	if _, auth, err := e.svc.AppAccess(ctx, "c1/ns1/shop"); err != nil || len(auth.AllowedUsers) != 1 || auth.AllowedUsers[0] != "bob" {
 		t.Fatalf("%+v %v", auth, err)
 	}
@@ -784,5 +785,26 @@ func TestRound_UnchangedTreeCommitsNothing(t *testing.T) {
 	}
 	if ov, _ := e.store.Overlay(ctx, s.ID); len(ov.Write) != 0 {
 		t.Fatalf("overlay not cleared: %v", ov)
+	}
+}
+
+// App logins far outnumber editors: their rules are read from git at most
+// once per app per appAccessTTL, not on every login (final review, I1).
+func TestAppAccess_CachesRulesPerApp(t *testing.T) {
+	e := newEnv(t)
+	e.app(t, "shop")
+	reads := e.git.Reads
+	before := reads()
+	for range 5 {
+		if _, _, err := e.svc.AppAccess(ctx, "c1/ns1/shop"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := reads() - before; n != 1 {
+		t.Fatalf("%d git reads for 5 logins, want 1", n)
+	}
+	e.advance(appAccessTTL + time.Second)
+	if _, _, err := e.svc.AppAccess(ctx, "c1/ns1/shop"); err != nil || reads()-before != 2 {
+		t.Fatalf("after the TTL: %d reads, %v", reads()-before, err)
 	}
 }

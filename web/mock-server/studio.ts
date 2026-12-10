@@ -120,6 +120,7 @@ export class Studio {
       createdBy: by,
       createdAt: at,
       functions: [],
+      appUrl: `https://${name}-${ns}.apps.mock`,
       files: skeleton(name),
     };
     this.apps.set(app.id, app);

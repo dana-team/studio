@@ -13,21 +13,25 @@ const path = require("node:path");
 const PREFIX = "studio-jobs-";
 const JOBS = new Set(["workspace-cleanup", "access-sync", "publish-tracking"]);
 
-// Finds <root>/<kind>/<any namespace>/<name>/<key>.
-function mounted(kind, name, key) {
-  const root = process.env.STUDIO_JOBS_ROOT || "/";
-  const base = path.join(root, kind);
-  let namespaces = [];
+function list(dir) {
   try {
-    namespaces = fs.readdirSync(base);
+    return fs.readdirSync(dir);
   } catch {
-    // not mounted
+    return []; // not mounted
   }
-  for (const ns of namespaces) {
-    try {
-      return fs.readFileSync(path.join(base, ns, name, key), "utf8").trim();
-    } catch {
-      // not in this namespace
+}
+
+// Finds <root>/<kind>/<any namespace>/<name>/<key>; with no name, the first
+// mount of that kind holding key (the jobs Secret's name is a chart value).
+function mounted(kind, name, key) {
+  const base = path.join(process.env.STUDIO_JOBS_ROOT || "/", kind);
+  for (const ns of list(base)) {
+    for (const n of name ? [name] : list(path.join(base, ns))) {
+      try {
+        return fs.readFileSync(path.join(base, ns, n, key), "utf8").trim();
+      } catch {
+        // not here
+      }
     }
   }
   return "";
@@ -41,9 +45,9 @@ module.exports = async function (context) {
     return { status: 400, body: JSON.stringify({ error: `not a studio job timer: ${timer || "(none)"}` }) };
   }
   const url = mounted("configs", "studio-jobs", "url");
-  const token = mounted("secrets", "studio-jobs-token", "STUDIO_JOBS_TOKEN");
+  const token = mounted("secrets", "", "STUDIO_JOBS_TOKEN");
   if (!url || !token) {
-    return { status: 500, body: JSON.stringify({ error: "ConfigMap studio-jobs (url) or Secret studio-jobs-token (STUDIO_JOBS_TOKEN) is not mounted" }) };
+    return { status: 500, body: JSON.stringify({ error: "ConfigMap studio-jobs (url) or the jobs Secret (key STUDIO_JOBS_TOKEN) is not mounted" }) };
   }
   try {
     const res = await fetch(`${url.replace(/\/+$/, "")}/internal/jobs/${job}`, {

@@ -38,7 +38,11 @@ type Git struct {
 	Conflicts []string
 	// BeforeCommit, when set, runs before each commit (to move a branch).
 	BeforeCommit func(repo, branch string)
+	treeReads    int
 }
+
+// Reads counts ReadTree calls.
+func (g *Git) Reads() int { g.mu.Lock(); defer g.mu.Unlock(); return g.treeReads }
 
 func NewGit() *Git { return &Git{Repos: map[string]map[string]*Branch{}} }
 
@@ -91,6 +95,7 @@ func (g *Git) Branch(ref ports.RepoRef, branch string) *Branch {
 func (g *Git) ReadTree(ctx context.Context, r ports.Repo, branch string) (ports.FileTree, string, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	g.treeReads++
 	bs, err := g.repo(r)
 	if err != nil {
 		return nil, "", err

@@ -50,6 +50,13 @@ grep -A4 -- '- name: STUDIO_JOBS_TOKEN$' <<<"$jobs" | grep -q 'name: studio-jobs
 grep -A4 -- '- name: STUDIO_SERVICE_TOKEN$' <<<"$jobs" | grep -q 'name: studio-jobs-sa-token' || fail "jobs: STUDIO_SERVICE_TOKEN must come from studio-jobs-sa-token"
 literal=$(grep -A1 'type: literal' <<<"$jobs" | sed -n 's/^ *literal: *//p' | tr -d '"')
 [ "$(base64 -d <<<"$literal")" = "$(cat "$chart/files/jobs.js")" ] || fail "jobs: the Package must carry files/jobs.js"
+grep -q 'STUDIO_SERVICE_PASSWORD' <<<"$jobs" && fail "jobs: STUDIO_SERVICE_PASSWORD without config.jobs.serviceUser"
+# An LDAP service user (config.jobs.serviceUser): its password from existingSecret, no ServiceAccount token.
+ldap=$(helm template studio "$chart" --namespace rcs-studio "${capp[@]}" --set jobs.enabled=true --set jobs.fission.image=x --set config.jobs.serviceUser=svc-studio)
+grep -A4 -- '- name: STUDIO_SERVICE_PASSWORD$' <<<"$ldap" | grep -q 'name: studio-secrets' || fail "jobs: serviceUser needs STUDIO_SERVICE_PASSWORD from existingSecret"
+grep -q -- '- name: STUDIO_SERVICE_TOKEN$' <<<"$ldap" && fail "jobs: serviceUser and STUDIO_SERVICE_TOKEN together (the token would win)"
+[ "$(count "$ldap" '^kind: ServiceAccount$')" = 0 ] || fail "jobs: serviceUser needs no ServiceAccount"
+grep -A5 '^subjects:' <<<"$ldap" | grep -q 'name: svc-studio' || fail "jobs: the ClusterRole must be bound to config.jobs.serviceUser"
 if helm template studio "$chart" "${capp[@]}" --set jobs.enabled=true >/dev/null 2>&1; then
   fail "jobs.enabled without jobs.fission.image must fail"
 fi

@@ -22,14 +22,20 @@ type appJSON struct {
 	CreatedBy       string    `json:"createdBy"`
 	CreatedAt       time.Time `json:"createdAt"`
 	Functions       []string  `json:"functions"`
+	// AppURL is where the published app is served (clusters[].appHostname).
+	AppURL string `json:"appUrl"`
 }
 
-func toAppJSON(a ports.App) appJSON {
+func (s *server) toAppJSON(a ports.App) appJSON {
 	fns := a.Functions
 	if fns == nil {
 		fns = []string{}
 	}
-	return appJSON{a.ID, a.Cluster, a.Namespace, a.Name, a.CloneURL, a.WebURL, a.Template, a.TemplateVersion, a.CreatedBy, a.CreatedAt, fns}
+	url := ""
+	if cl, ok := s.d.Config.Cluster(a.Cluster); ok {
+		url = "https://" + cl.AppHost(a.Name, a.Namespace)
+	}
+	return appJSON{a.ID, a.Cluster, a.Namespace, a.Name, a.CloneURL, a.WebURL, a.Template, a.TemplateVersion, a.CreatedBy, a.CreatedAt, fns, url}
 }
 
 // sessionJSON leaves out the workspace token: only studio uses it.
@@ -63,7 +69,7 @@ func RegisterApps(srv *Server, svc *session.Service) {
 		}
 		items := make([]appJSON, 0, len(apps))
 		for _, a := range apps {
-			items = append(items, toAppJSON(a))
+			items = append(items, srv.s.toAppJSON(a))
 		}
 		c.JSON(http.StatusOK, gin.H{"items": items})
 	})
@@ -82,7 +88,7 @@ func RegisterApps(srv *Server, svc *session.Service) {
 		if warnings == nil {
 			warnings = []string{}
 		}
-		c.JSON(http.StatusCreated, gin.H{"app": toAppJSON(a), "warnings": warnings})
+		c.JSON(http.StatusCreated, gin.H{"app": srv.s.toAppJSON(a), "warnings": warnings})
 	})
 	g.GET("/apps/:app", func(c *gin.Context) {
 		a, err := svc.GetApp(c.Request.Context(), CallerFrom(c), appID(c))
@@ -90,7 +96,7 @@ func RegisterApps(srv *Server, svc *session.Service) {
 			abortErr(c, err)
 			return
 		}
-		c.JSON(http.StatusOK, toAppJSON(a))
+		c.JSON(http.StatusOK, srv.s.toAppJSON(a))
 	})
 	g.POST("/apps/:app/sessions", srv.s.editAccess(), func(c *gin.Context) {
 		s, reattached, err := svc.StartSession(c.Request.Context(), CallerFrom(c), appID(c))

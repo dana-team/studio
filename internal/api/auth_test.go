@@ -22,7 +22,9 @@ type fakeBackend struct {
 	namespace atomic.Int32
 	// revoked holds tokens whose namespace access was taken away.
 	revoked sync.Map
-	srv     *httptest.Server
+	// nsDown makes namespace reads answer 503 (capp-backend in trouble).
+	nsDown atomic.Bool
+	srv    *httptest.Server
 }
 
 func newFakeBackend(t *testing.T) *fakeBackend {
@@ -70,6 +72,11 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 			io.WriteString(w, `{"items":[]}`)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/clusters/c1/namespaces/"):
 			f.namespace.Add(1)
+			if f.nsDown.Load() {
+				w.WriteHeader(503)
+				io.WriteString(w, `{"error":{"code":"UNAVAILABLE","message":"cluster c1 is unreachable"}}`)
+				return
+			}
 			if _, gone := f.revoked.Load(token); gone {
 				w.WriteHeader(403)
 				io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"no access"}}`)
