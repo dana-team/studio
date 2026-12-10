@@ -39,8 +39,7 @@ export async function toApiError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, `HTTP_${res.status}`, res.statusText || `HTTP ${res.status}`);
 }
 
-/** fetch with JSON in and out, and without the token or the 401 redirect: for the login calls. */
-export async function request<T>(path: string, init: ApiInit = {}): Promise<T> {
+async function send(path: string, init: ApiInit, token: string | null): Promise<Response> {
   const { json, ...rest } = init;
   const headers = new Headers(rest.headers);
   if (json !== undefined) {
@@ -48,22 +47,33 @@ export async function request<T>(path: string, init: ApiInit = {}): Promise<T> {
     rest.body = JSON.stringify(json);
   }
   if (!headers.has("accept")) headers.set("accept", "application/json");
+  if (token) headers.set("authorization", `Bearer ${token}`);
   const res = await fetch(path, { ...rest, headers });
-  if (!res.ok) throw await toApiError(res);
+  if (!res.ok) {
+    const err = await toApiError(res);
+    if (token !== null && err.status === 401) sendToLogin();
+    throw err;
+  }
+  return res;
+}
+
+async function parse<T>(res: Response): Promise<T> {
   if (res.status === 204) return undefined as T;
   const text = await res.text();
   return (text ? JSON.parse(text) : undefined) as T;
 }
 
+/** fetch with JSON in and out, and without the token or the 401 redirect: for the login calls. */
+export async function request<T>(path: string, init: ApiInit = {}): Promise<T> {
+  return parse<T>(await send(path, init, null));
+}
+
 /** Calls studio's API as the logged-in user. A 401 sends the user to log in. */
 export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  const token = getToken();
-  if (token) headers.set("authorization", `Bearer ${token}`);
-  try {
-    return await request<T>(path, { ...init, headers });
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 401) sendToLogin();
-    throw e;
-  }
+  return parse<T>(await send(path, init, getToken() ?? ""));
+}
+
+/** Like api, for an answer that is text (a file). */
+export async function apiText(path: string, init: ApiInit = {}): Promise<string> {
+  return (await send(path, init, getToken() ?? "")).text();
 }

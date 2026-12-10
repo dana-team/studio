@@ -6,6 +6,7 @@ import { AppLoginPage } from "./pages/AppLoginPage";
 import { AppPage } from "./pages/AppPage";
 import { HomePage } from "./pages/HomePage";
 import { LoginPage } from "./pages/LoginPage";
+import { SessionPage } from "./pages/SessionPage";
 
 const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } });
 
@@ -26,6 +27,7 @@ export function App() {
           <Route path="/" element={<RequireLogin><HomePage /></RequireLogin>} />
           <Route path="/c/:cluster/ns/:namespace?" element={<RequireLogin><HomePage /></RequireLogin>} />
           <Route path="/c/:cluster/ns/:namespace/apps/:app" element={<RequireLogin><AppPage /></RequireLogin>} />
+          <Route path="/sessions/:id" element={<RequireLogin><SessionPage /></RequireLogin>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

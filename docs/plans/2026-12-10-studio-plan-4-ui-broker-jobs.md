@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–5 done.** **Resume at Task 6** (Web UI: the editor (chat, files, live preview)). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–6 done.** **Resume at Task 7** (The studio image carries the UI). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -227,7 +227,7 @@
 - [x] **Step 4: Verify:** `npm test && npm run typecheck`. Expected: PASS.
 - [x] **Step 5: Commit:** `feat(web): namespaces, apps, prerequisites and publishing`
 
-### Task 6: Web UI: the editor (chat, files, live preview)
+### Task 6: Web UI: the editor (chat, files, live preview) ✅
 
 **Files:**
 - Create: `web/src/pages/SessionPage.tsx` (`/sessions/:id`), `web/src/session/reducer.ts`, `web/src/session/reasons.ts`, `web/src/hooks/{useHeartbeat,useSessionEvents}.ts`, `web/src/components/{ChatPane,FilesPane,PreviewPane}.tsx`, tests `web/test/{reducer,SessionPage,useHeartbeat}.test.ts(x)`
@@ -247,7 +247,7 @@
   - Live app: an iframe from `POST …/preview-link`, with a "new link" button.
 - Header: Publish (as in Task 5), End session (`DELETE`), and a link to the GitLab project.
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `reducer`:
     - `streams a file from deltas and marks it written`;
     - `a replay after reload rebuilds the same view` (applying the event list twice from empty gives equal views);
@@ -255,10 +255,10 @@
     - `unknown events change nothing`.
   - `useHeartbeat`: `LOCKED makes the session read-only`.
   - `SessionPage`: `sending disables the box until the round ends`; `the preview iframe uses the link`.
-- [ ] **Step 2: Run them:** `npm test -w web`. Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Verify:** `npm test && npm run typecheck && npm run build -w web`. Expected: PASS.
-- [ ] **Step 5: Commit:** `feat(web): editor with chat, files and live preview`
+- [x] **Step 2: Run them:** `npm test -w web`. Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Verify:** `npm test && npm run typecheck && npm run build -w web`. Expected: PASS.
+- [x] **Step 5: Commit:** `feat(web): editor with chat, files and live preview`
 
 ### Task 7: The studio image carries the UI
 
