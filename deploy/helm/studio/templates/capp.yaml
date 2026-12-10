@@ -1,6 +1,11 @@
 {{- if eq .Values.deployAs "Capp" }}
+{{- $host := required "capp.hostname is required when deployAs is Capp" .Values.capp.hostname }}
+{{- if ne (trimSuffix "/" (.Values.config.publicURL | toString)) (printf "https://%s" $host) }}
+{{- fail (printf "config.publicURL must be https://%s when deployAs is Capp: the Capp's route serves studio's UI, API, /app-login and JWKS" $host) }}
+{{- end }}
 # Studio as a Capp (container-app-operator). It never scales to zero and
-# never runs twice; its store is SQLite on NFS with journalMode delete.
+# never runs twice; its store is SQLite on NFS with journalMode delete. Its
+# route serves the web UI, the API, /app-login and the JWKS on one origin.
 apiVersion: rcs.dana.io/v1alpha1
 kind: Capp
 metadata:
@@ -37,7 +42,7 @@ spec:
         capacity:
           storage: {{ .Values.capp.nfs.capacity }}
   routeSpec:
-    hostname: {{ required "capp.hostname is required when deployAs is Capp" .Values.capp.hostname }}
+    hostname: {{ $host }}
     tlsEnabled: true
     routeTimeoutSeconds: 600
 {{- end }}

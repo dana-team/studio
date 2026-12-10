@@ -22,7 +22,7 @@ grep -q 'publicURL: https://studio.example.com' <<<"$out" || fail "config not re
 grep -q 'path: /var/lib/studio/studio.db' <<<"$out" || fail "store path must be on the PVC"
 grep -q 'terminationGracePeriodSeconds: 40' <<<"$out" || fail "grace period must cover the 30 s shutdown"
 
-out=$(helm template studio "$chart" --namespace rcs-studio --set config.publicURL=https://studio.example.com \
+out=$(helm template studio "$chart" --namespace rcs-studio --set config.publicURL=https://studio.apps.example.com \
   --set deployAs=Capp --set capp.nfs.server=nfs.example.com --set capp.nfs.path=/exports/studio --set capp.hostname=studio.apps.example.com)
 [ "$(count "$out" '^kind: Capp$')" = 1 ] || fail "deployAs=Capp must render a Capp"
 [ "$(count "$out" '^kind: Deployment$')" = 0 ] || fail "deployAs=Capp rendered a Deployment"
@@ -34,5 +34,11 @@ grep -q 'server: nfs.example.com' <<<"$out" || fail "Capp mode needs the NFS vol
 
 if helm template studio "$chart" --set deployAs=Capp --set config.publicURL=x >/dev/null 2>&1; then
   fail "deployAs=Capp without capp.nfs must fail"
+fi
+# The Capp's route is studio's only address: the UI, the API, /app-login and
+# the JWKS are all served there, so publicURL must name it.
+if helm template studio "$chart" --set deployAs=Capp --set config.publicURL=https://studio.example.com \
+  --set capp.nfs.server=nfs.example.com --set capp.nfs.path=/exports/studio --set capp.hostname=studio.apps.example.com >/dev/null 2>&1; then
+  fail "deployAs=Capp with a publicURL other than https://<capp.hostname> must fail"
 fi
 echo "check-helm: ok"

@@ -216,24 +216,28 @@ Stages:
 
 1. **`build`** compiles a static binary (`CGO_ENABLED=0`). Verified: the same `go build` outside Docker gives a statically linked binary.
 2. **`template`** runs `scripts/pack-template.mjs` (§4.1) into `/opt/studio/templates/ts-react-hono`. It needs `@rcs/sdk@SDK_VERSION` on the mirror. `--build-arg PACK_SKIP_LOCK=1` skips the lockfile for a local build only; studio refuses to start with that template unless you mount a packed one over it. Verified outside Docker, with `--skip-lock`.
-3. The **runtime** stage contains only the binary (`/usr/local/bin/studio`) and the template. It runs as user 65532 and listens on 8080. Studio runs no other program: git is go-git in the process, SQLite is pure Go.
+3. **`web`** builds studio's web UI: it copies the root `package.json`, `package-lock.json` and `.npmrc`, the `package.json` of `sdk` and of the template (so npm sees the workspaces), and `web/`, then runs `npm ci --workspace web --include-workspace-root=false --ignore-scripts --registry "$NPM_REGISTRY"` and `npm run build -w web`. It needs the web UI's packages on the mirror (§3.2's list includes them). Verified outside Docker in a clean copy.
+4. The **runtime** stage contains only the binary (`/usr/local/bin/studio`), the web UI (`/opt/studio/web`, the default `web.dir`, §8.11) and the template. It runs as user 65532 and listens on 8080. Studio runs no other program: git is go-git in the process, SQLite is pure Go.
 
-**Not verified here:** the `docker build` itself, because no Docker daemon was running in the session that wrote this section. The stage commands were run one by one as described. Verify it with the smoke test below on first build.
+**Verified** with Docker 29.9.3 against the public registries, with `--build-arg PACK_SKIP_LOCK=1` (no mirror holds `@rcs/sdk` there) and the smoke test below with a packed template mounted over the image's. Plan 4 verified that build; plan 3 could only run the stage commands one by one.
 
 **Smoke test:**
 
 ```bash
+openssl genpkey -algorithm ed25519 -out /tmp/app-auth.pem
 docker run --rm -d -p 18080:8080 --name studio \
   -e STUDIO_GITLAB_TOKEN=x -e STUDIO_GIT_CLONE_TOKEN=x -e STUDIO_REGISTRY_PASSWORD=x \
+  -e STUDIO_APP_AUTH_KEY="$(cat /tmp/app-auth.pem)" \
   -v "$PWD/config/studio.example.yaml:/etc/studio/studio.yaml:ro" \
   -v /tmp/studio-data:/var/lib/studio \
   registry.internal/rcs-studio/studio:<version>
 curl -s localhost:18080/healthz           # ok
 curl -s localhost:18080/api/v1/me         # 401 UNAUTHORIZED: a capp-backend token is required
+curl -s localhost:18080/ | grep '<title>' # <title>Studio</title>: the web UI
 docker rm -f studio
 ```
 
-The example config's store path is `/var/lib/studio/studio.db`. The mounted directory must be writable by UID 65532. Verified outside Docker: the binary with the example config, and with the chart's rendered config, answers `/healthz` 200 and shuts down on SIGTERM.
+The example config's store path is `/var/lib/studio/studio.db`. The mounted directory must be writable by UID 65532. An image built with `PACK_SKIP_LOCK=1` also needs a packed template mounted at `/opt/studio/templates/ts-react-hono`. Verified outside Docker: the binary with the example config, and with the chart's rendered config, answers `/healthz` 200 and shuts down on SIGTERM.
 
 ---
 
@@ -678,7 +682,7 @@ config:
     options: { image: registry.internal/rcs-studio/workspace:<version>, size: medium }
 ```
 
-Every key not shown keeps the chart's default, which is the example config (`config/studio.example.yaml`).
+Every key not shown keeps the chart's default, which is the example config (`config/studio.example.yaml`). The image carries the web UI at `/opt/studio/web`, which is `web.dir`'s default (§8.11): leave it unset.
 
 **3. Install:**
 
@@ -740,12 +744,24 @@ Generated apps log their users in through studio (spec D11). Nothing is configur
 3. **Template against the mirror:** in a copy of `templates/ts-react-hono` with `@rcs/sdk` pinned, run `npm install --registry "$NPM_REGISTRY" && npm test && npm run build`. It should pass with no request leaving the mirror.
 4. **Polling interval:** run `kubectl get cappconfig capp-config -n container-app-operator-system -o jsonpath='{.spec.imageUpdate.pollInterval}'`. It should print `1m`.
 5. **capp-backend identity:** run `curl -H "Authorization: Bearer <token>" https://<backend>/api/v1/auth/whoami`. It should return your username and groups. 501 means the backend is in passthrough mode.
-6. **Studio:** `kubectl -n rcs-studio port-forward svc/studio 18080:80`, then `curl -s localhost:18080/readyz` should print `ok`, and `curl -s -H "Authorization: Bearer <token>" localhost:18080/api/v1/me` your username.
+6. **Studio:** open `publicURL` in a browser. The login page appears; log in with your username and password (or paste a token), and the home page lists your namespaces. Without a browser: `kubectl -n rcs-studio port-forward svc/studio 18080:80`, then `curl -s localhost:18080/readyz` should print `ok`, and `curl -s -H "Authorization: Bearer <token>" localhost:18080/api/v1/me` your username.
 7. **Namespace prerequisites:** `curl -s -H "Authorization: Bearer $T" $S/api/v1/clusters/<cluster>/namespaces/<ns>/prerequisites` should list `registry-secret`, `git-secret` and `cfunc-pool` as `ok`; `POST …/prerequisites/fix` creates the missing ones (§6).
 
 ### 9.1 End-to-end procedure
 
-No cluster was available when this was written, so **every step below is to verify on first deployment**. `S` is studio's URL and `T` a capp-backend token. Plan 4's UI does the same through the browser.
+No cluster was available when this was written, so **every step below is to verify on first deployment**.
+
+**In the browser** (the normal way):
+
+1. Open studio's URL and log in. Choose a namespace. If a banner lists missing prerequisites, press **Fix** (§6).
+2. **New app** → name `todo` → **Create**. Warnings, if any, appear in the dialog. A GitLab project `rcs-apps/<cluster>/<ns>/todo` exists with `main` and `studio/draft`.
+3. Open the app and press **Open editor**. The editor shows chat, files and the live app; the live app loads once the workspace is ready (press **New link** if it shows an expired link).
+4. Ask "add a Ticket entity with a list page". The box stays disabled while the round runs; files stream into the file pane, the checks run, and the round ends with a summary. `studio/draft` has a commit authored by you.
+5. Press **Publish**. On the app page the publish goes `building` → `deploying` → `live` (a build takes minutes; the Capp picks the image up within `pollInterval`, §5.1).
+6. Open `https://todo-<ns>.<apps domain>`: it sends you through studio's `/app-login` and back, logged in (§8.12).
+7. Back in the editor, press **End session**: the workspace Capp and its Secret are deleted.
+
+**With curl** (the reference; the UI makes these same calls). `S` is studio's URL and `T` a capp-backend token.
 
 ```bash
 A=$S/api/v1/clusters/<cluster>/namespaces/<ns>/apps

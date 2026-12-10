@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–6 done.** **Resume at Task 7** (The studio image carries the UI). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–7 done.** The chart is Capp-only (user decision 2026-12-10). **Resume at Task 8** (Background jobs in studio (service credential, three jobs, job endpoint)). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -260,7 +260,7 @@
 - [x] **Step 4: Verify:** `npm test && npm run typecheck && npm run build -w web`. Expected: PASS.
 - [x] **Step 5: Commit:** `feat(web): editor with chat, files and live preview`
 
-### Task 7: The studio image carries the UI
+### Task 7: The studio image carries the UI ✅
 
 **Files:**
 - Modify: `Dockerfile` (new `web` stage), `.dockerignore`, `docs/deployment.md` (§4.4, §8.10, §9 step 6)
@@ -271,11 +271,11 @@
   - run `npm ci --workspace web --include-workspace-root=false --ignore-scripts` against `NPM_REGISTRY`, then `npm run build -w web`;
   - the runtime stage copies `web/dist` to `/opt/studio/web`.
 
-- [ ] **Step 1: Build the stage's commands outside Docker in a clean copy** (as plan 3 Task 15). Run the binary with `web.dir` pointing at `web/dist`. Expected: `GET /` returns the index, and `/assets/*` files are served.
-- [ ] **Step 2: Build the image if a Docker daemon is available** (`docker build --build-arg SDK_VERSION=0.3.0 …`) and run the §4.4 smoke test, which now also checks `GET /`. If no daemon is available, ledger that the image build was not run.
-- [ ] **Step 3: Guide updates:** §4.4 (stages, smoke test) and §9 (the UI replaces the curl procedure as step 1; keep the curl version as the reference).
-- [ ] **Step 4: Verify:** all four suites. Expected: PASS.
-- [ ] **Step 5: Commit:** `feat(deploy): studio image serves the web UI`
+- [x] **Step 1: Build the stage's commands outside Docker in a clean copy** (as plan 3 Task 15). Run the binary with `web.dir` pointing at `web/dist`. Expected: `GET /` returns the index, and `/assets/*` files are served.
+- [x] **Step 2: Build the image if a Docker daemon is available** (`docker build --build-arg SDK_VERSION=0.3.0 …`) and run the §4.4 smoke test, which now also checks `GET /`. If no daemon is available, ledger that the image build was not run.
+- [x] **Step 3: Guide updates:** §4.4 (stages, smoke test) and §9 (the UI replaces the curl procedure as step 1; keep the curl version as the reference).
+- [x] **Step 4: Verify:** all four suites. Expected: PASS.
+- [x] **Step 5: Commit:** `feat(deploy): studio image serves the web UI`
 
 ### Task 8: Background jobs in studio (service credential, three jobs, job endpoint)
 
