@@ -2,6 +2,7 @@ package imagebuild
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"testing"
 
@@ -60,5 +61,48 @@ func TestStatus(t *testing.T) {
 	be.Put("ns1", "imagebuilds", "shop", map[string]any{"phase": "Succeeded", "revision": "r3", "generation": 3, "observedGeneration": 2})
 	if st, _ := b.Status(ctx, alice, ref); st.Observed {
 		t.Fatal("an unobserved spec reported as observed")
+	}
+}
+
+func TestCheck_ForeignImageBuildNameTaken(t *testing.T) {
+	be, client := backendtest.New(t)
+	b := New(client)
+	if err := b.Check(ctx, alice, spec("")); err != nil {
+		t.Fatalf("no build yet: %v", err)
+	}
+	be.Put("ns1", "imagebuilds", "shop", map[string]any{"name": "shop", "outputImage": "registry.example.com/team/shop:latest"})
+	if err := b.Check(ctx, alice, spec("")); !errors.Is(err, ports.ErrNameTaken) {
+		t.Fatalf("check: %v", err)
+	}
+	if err := b.Ensure(ctx, alice, spec("aaa")); !errors.Is(err, ports.ErrNameTaken) {
+		t.Fatalf("ensure: %v", err)
+	}
+	if got := be.WritesOf("imagebuilds"); !slices.Equal(got, []string{"POST shop"}) {
+		t.Fatalf("foreign build written: %v", got)
+	}
+}
+
+// Publishing a revision whose build failed builds it again: the same spec
+// would not change the ImageBuild's generation, so it is recreated.
+func TestEnsure_RetriesFailedBuildOfSameRevision(t *testing.T) {
+	be, client := backendtest.New(t)
+	b := New(client)
+	if err := b.Ensure(ctx, alice, spec("aaa")); err != nil {
+		t.Fatal(err)
+	}
+	be.Status["imagebuilds/shop"] = map[string]any{"phase": "Failed", "revision": "aaa", "generation": 1, "observedGeneration": 1}
+	if err := b.Ensure(ctx, alice, spec("aaa")); err != nil {
+		t.Fatal(err)
+	}
+	if got := be.WritesOf("imagebuilds"); !slices.Equal(got, []string{"POST shop", "POST shop", "DELETE shop", "POST shop"}) {
+		t.Fatalf("writes %v", got)
+	}
+	// A failed build of an older revision is simply updated.
+	be.Status["imagebuilds/shop"] = map[string]any{"phase": "Failed", "revision": "aaa", "generation": 1, "observedGeneration": 1}
+	if err := b.Ensure(ctx, alice, spec("bbb")); err != nil {
+		t.Fatal(err)
+	}
+	if got := be.WritesOf("imagebuilds"); got[len(got)-1] != "PUT shop" {
+		t.Fatalf("writes %v", got)
 	}
 }

@@ -35,6 +35,8 @@ const (
 	PublishDeploying = "deploying"
 	PublishLive      = "live"
 	PublishFailed    = "failed"
+	// PublishSuperseded: a newer publish of the app replaced this one.
+	PublishSuperseded = "superseded"
 )
 
 // App is an app in studio's index (spec D12).

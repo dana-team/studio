@@ -16,6 +16,11 @@ clusters:
   - name: c1
     appHostname: "{app}-{namespace}.apps.c1.example.com"
     workspaceHostname: "studio-ws-{app}-{namespace}.apps.c1.example.com"
+registry:
+  host: registry.example.com
+nfs:
+  server: nfs.example.com
+  exportPath: /exports/rcs-apps
 `
 
 func write(t *testing.T, body string) string {
@@ -90,5 +95,16 @@ func TestCluster_Hosts(t *testing.T) {
 	c := Cluster{AppHostname: "{app}.{namespace}.apps.example.com", WorkspaceHostname: "ws-{app}-{namespace}.apps.example.com"}
 	if c.AppHost("todo", "team-a") != "todo.team-a.apps.example.com" || c.WorkspaceHost("todo", "team-a") != "ws-todo-team-a.apps.example.com" {
 		t.Fatalf("%q %q", c.AppHost("todo", "team-a"), c.WorkspaceHost("todo", "team-a"))
+	}
+}
+
+// Every app needs an image and a data volume: refuse to start without them.
+func TestLoad_RequiresRegistryAndNFS(t *testing.T) {
+	for key, line := range map[string]string{"registry.host": "  host: registry.example.com\n", "nfs.server": "  server: nfs.example.com\n",
+		"nfs.exportPath": "  exportPath: /exports/rcs-apps\n"} {
+		_, err := Load(write(t, strings.Replace(minimal, line, "", 1)), noEnv)
+		if err == nil || !strings.Contains(err.Error(), key) {
+			t.Errorf("%s: got %v", key, err)
+		}
 	}
 }

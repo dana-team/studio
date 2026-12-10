@@ -11,6 +11,10 @@ import (
 // message says what to change.
 var ErrInvalidApp = errors.New("the app cannot be published")
 
+// ErrNameTaken: a resource with the app's name exists in the namespace and
+// studio did not create it for this app; studio never replaces it.
+var ErrNameTaken = errors.New("the name is taken by a resource studio did not create")
+
 // Build phases.
 const (
 	BuildPending   = "Pending"
@@ -42,6 +46,11 @@ type BuildStatus struct {
 
 // Builder builds app images (spec D9).
 type Builder interface {
+	// Check refuses with ErrNameTaken when a build of the app's name exists
+	// that is not this app's. It writes nothing.
+	Check(ctx context.Context, caller Caller, spec BuildSpec) error
+	// Ensure starts a build of spec.Revision; a revision whose last build
+	// failed is built again.
 	Ensure(ctx context.Context, caller Caller, spec BuildSpec) error
 	Status(ctx context.Context, caller Caller, ref RepoRef) (BuildStatus, error)
 }
@@ -72,6 +81,13 @@ type RuntimeStatus struct {
 
 // Runtime ensures an app's deployed resources from its manifest.
 type Runtime interface {
+	// Check refuses, writing nothing, what Apply would refuse: a manifest it
+	// cannot deploy (ErrInvalidApp, when d.Manifest is set) and a resource of
+	// the app's names that is not this app's (ErrNameTaken). Repo and
+	// Revision may be empty.
+	Check(ctx context.Context, caller Caller, d Deploy) error
+	// Apply deploys d. On error, the result still lists the functions it
+	// created or updated.
 	Apply(ctx context.Context, caller Caller, d Deploy) (DeployResult, error)
 	Status(ctx context.Context, caller Caller, ref RepoRef) (RuntimeStatus, error)
 }

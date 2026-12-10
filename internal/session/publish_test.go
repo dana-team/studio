@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/dana-team/studio/internal/ports"
 	"github.com/dana-team/studio/internal/ports/portstest"
@@ -206,5 +207,132 @@ func TestPublishStatus_Phases(t *testing.T) {
 	}
 	if _, err := e.svc.PublishStatus(ctx, alice, "c1/ns1/other", p2.ID); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("publish of another app: %v", err)
+	}
+}
+
+// A manifest the runtime refuses is found before anything is pushed: main
+// does not move and no build starts, so the new code never goes live.
+func TestPublish_InvalidAppRefusedBeforeMerge(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.committedRound(t, s, 1, "web/App.tsx", "v2")
+	before := e.git.Branch(ref("shop"), ports.BranchMain)
+	e.runtime.CheckErr = errors.Join(ports.ErrInvalidApp, errors.New("spec.service.env sets RCS_FOO"))
+	_, err := e.svc.Publish(ctx, alice, a.ID)
+	var se *Error
+	if !errors.As(err, &se) || se.Status != 422 || se.Code != "INVALID_APP" {
+		t.Fatalf("err %v", err)
+	}
+	if after := e.git.Branch(ref("shop"), ports.BranchMain); after.Head != before.Head {
+		t.Fatal("main moved")
+	}
+	if len(e.builder.Specs) != 0 || len(e.runtime.Deploys) != 0 {
+		t.Fatal("built or deployed")
+	}
+	// The first check is CreateApp's, without a manifest.
+	if d := e.runtime.Checked; len(d) != 2 || d[1].Manifest == nil || d[1].Ref != ref("shop") {
+		t.Fatalf("checked %+v", d)
+	}
+}
+
+// A draft that still has conflict markers is not published.
+func TestPublish_UnresolvedConflicts409(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.committedRound(t, s, 1, "README.md", "<<<<<<< studio/draft\nmine\n=======\ntheirs\n>>>>>>> main\n")
+	before := e.git.Branch(ref("shop"), ports.BranchMain)
+	_, err := e.svc.Publish(ctx, alice, a.ID)
+	var se *Error
+	if !errors.As(err, &se) || se.Status != 409 || se.Code != "UNRESOLVED_CONFLICTS" || !strings.Contains(se.Message, "README.md") {
+		t.Fatalf("err %v", err)
+	}
+	if after := e.git.Branch(ref("shop"), ports.BranchMain); after.Head != before.Head || len(e.builder.Specs) != 0 {
+		t.Fatal("published")
+	}
+}
+
+// A workload of the same name that studio did not create is never replaced.
+func TestPublish_NameTaken409(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	before := e.git.Branch(ref("shop"), ports.BranchMain)
+	e.runtime.CheckErr = errors.Join(ports.ErrNameTaken, errors.New("Capp shop exists and does not track this app's image"))
+	_, err := e.svc.Publish(ctx, alice, a.ID)
+	var se *Error
+	if !errors.As(err, &se) || se.Status != 409 || se.Code != "NAME_TAKEN" || !strings.Contains(se.Message, "Capp shop") {
+		t.Fatalf("err %v", err)
+	}
+	if after := e.git.Branch(ref("shop"), ports.BranchMain); after.Head != before.Head || len(e.builder.Specs) != 0 {
+		t.Fatal("published")
+	}
+	e.runtime.CheckErr = nil
+	e.builder.CheckErr = errors.Join(ports.ErrNameTaken, errors.New("ImageBuild shop pushes another image"))
+	if _, err := e.svc.Publish(ctx, alice, a.ID); !errors.As(err, &se) || se.Code != "NAME_TAKEN" {
+		t.Fatalf("image build: %v", err)
+	}
+}
+
+// Creating an app whose name a foreign Capp or ImageBuild holds is refused
+// before the repository is created.
+func TestCreateApp_NameTaken409(t *testing.T) {
+	e := newEnv(t)
+	e.runtime.CheckErr = errors.Join(ports.ErrNameTaken, errors.New("Capp shop exists"))
+	_, _, err := e.svc.CreateApp(ctx, alice, "c1", "ns1", "shop")
+	var se *Error
+	if !errors.As(err, &se) || se.Status != 409 || se.Code != "NAME_TAKEN" {
+		t.Fatalf("err %v", err)
+	}
+	if e.git.Branch(ref("shop"), ports.BranchMain) != nil {
+		t.Fatal("repository created")
+	}
+	if d := e.runtime.Checked; len(d) != 1 || d[0].Image != "registry.example.com/rcs-apps/c1/ns1/shop:latest" || d[0].Manifest != nil {
+		t.Fatalf("checked %+v", d)
+	}
+}
+
+// A deploy that fails after the build started is recorded as a failed
+// publish, and functions it created are remembered so a later publish can
+// delete them.
+func TestPublish_ApplyFailureRecorded(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.committedRound(t, s, 1, "rcs-app.yaml", portstest.Manifest("shop")+withFunction)
+	e.runtime.Err = errors.New("function report: quota exceeded")
+	e.runtime.Partial = []string{"report"}
+	if _, err := e.svc.Publish(ctx, alice, a.ID); err == nil {
+		t.Fatal("no error")
+	}
+	ps, _ := e.store.ListPublishes(ctx, a.ID)
+	if len(ps) != 1 || ps[0].Phase != ports.PublishFailed || !strings.Contains(ps[0].Message, "quota exceeded") {
+		t.Fatalf("publishes %+v", ps)
+	}
+	if got, _ := e.store.GetApp(ctx, a.ID); !slices.Equal(got.Functions, []string{"report"}) {
+		t.Fatalf("functions %v", got.Functions)
+	}
+}
+
+// An older publish that a newer one replaced does not stay "building".
+func TestPublishStatus_Superseded(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	p1, err := e.svc.Publish(ctx, alice, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.advance(time.Second)
+	p2, err := e.svc.Publish(ctx, alice, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.builder.Statuses = []ports.BuildStatus{{Phase: ports.BuildBuilding, Revision: p2.CommitSHA, Observed: true}}
+	got, err := e.svc.PublishStatus(ctx, alice, a.ID, p1.ID)
+	if err != nil || got.Phase != ports.PublishSuperseded {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if got, _ := e.svc.PublishStatus(ctx, alice, a.ID, p2.ID); got.Phase != ports.PublishBuilding {
+		t.Fatalf("newest %+v", got)
 	}
 }

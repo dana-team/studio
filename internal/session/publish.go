@@ -1,10 +1,12 @@
 package session
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"github.com/dana-team/studio/internal/manifest"
@@ -54,14 +56,32 @@ func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind strin
 	if kind == KindSync {
 		source = ports.BranchMain
 	}
-	// The functions decide whether the cfunc pool is needed; read them from
-	// what is about to be published, before anything is pushed.
+	// Everything that can refuse the publish is checked on what is about to
+	// be published, before anything is pushed: once main moves and the build
+	// starts, the Capp's image tracking rolls the new code out.
 	pending, _, err := s.d.Git.ReadTree(ctx, repo, source)
 	if err != nil {
 		return ports.Publish{}, err
 	}
-	if err := s.checkPrereqs(ctx, c, app, hasFunctions(pending)); err != nil {
+	m, err := manifest.Parse(pending["rcs-app.yaml"])
+	if err != nil {
+		return ports.Publish{}, userErr(http.StatusUnprocessableEntity, "INVALID_APP", "rcs-app.yaml on %s is not valid: %v", source, err)
+	}
+	if files := conflictMarkers(pending); len(files) > 0 {
+		return ports.Publish{}, userErr(http.StatusConflict, "UNRESOLVED_CONFLICTS",
+			"these files still have merge conflict markers; resolve them in a session first: %s", strings.Join(files, ", "))
+	}
+	if err := s.checkPrereqs(ctx, c, app, len(m.Spec.Functions) > 0); err != nil {
 		return ports.Publish{}, err
+	}
+	refs := s.d.Credentials.Refs()
+	image := s.Image(app.Ref())
+	build := ports.BuildSpec{Ref: app.Ref(), GitURL: app.CloneURL, OutputImage: image, CloneSecret: refs.Git, PushSecret: refs.Registry}
+	if err := s.d.Builder.Check(ctx, c, build); err != nil {
+		return ports.Publish{}, deployErr(err)
+	}
+	if err := s.d.Runtime.Check(ctx, c, ports.Deploy{Ref: app.Ref(), Repo: repo, Manifest: m, Image: image, PreviousFunctions: app.Functions}); err != nil {
+		return ports.Publish{}, deployErr(err)
 	}
 	if kind == KindPublish {
 		_, err := s.d.Git.Merge(ctx, repo, ports.BranchDraft, ports.BranchMain, s.author(ctx, c), "studio: publish", false)
@@ -76,31 +96,62 @@ func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind strin
 	if err != nil {
 		return ports.Publish{}, err
 	}
-	m, err := manifest.Parse(tree["rcs-app.yaml"])
-	if err != nil {
+	if m, err = manifest.Parse(tree["rcs-app.yaml"]); err != nil {
 		return ports.Publish{}, userErr(http.StatusUnprocessableEntity, "INVALID_APP", "rcs-app.yaml on main is not valid: %v", err)
 	}
-	refs := s.d.Credentials.Refs()
-	image := s.Image(app.Ref())
-	if err := s.d.Builder.Ensure(ctx, c, ports.BuildSpec{Ref: app.Ref(), GitURL: app.CloneURL, Revision: head, OutputImage: image,
-		CloneSecret: refs.Git, PushSecret: refs.Registry}); err != nil {
-		return ports.Publish{}, fmt.Errorf("starting the image build: %w", err)
-	}
-	res, err := s.d.Runtime.Apply(ctx, c, ports.Deploy{Ref: app.Ref(), Repo: repo, Revision: head, Manifest: m, Image: image,
-		PreviousFunctions: app.Functions})
-	if errors.Is(err, ports.ErrInvalidApp) {
-		return ports.Publish{}, userErr(http.StatusUnprocessableEntity, "INVALID_APP", "%v", err)
-	}
-	if err != nil {
-		return ports.Publish{}, err
-	}
-	if err := s.d.Store.SetAppFunctions(ctx, app.ID, res.Functions); err != nil {
-		return ports.Publish{}, err
+	build.Revision = head
+	if err := s.d.Builder.Ensure(ctx, c, build); err != nil {
+		return ports.Publish{}, deployErr(fmt.Errorf("starting the image build: %w", err))
 	}
 	now := s.d.Now().UTC()
 	p := ports.Publish{ID: newID(), AppID: app.ID, Kind: kind, CommitSHA: head, Phase: ports.PublishBuilding,
 		Message: "building " + shortSHA(head), StartedBy: c.Username, StartedAt: now, UpdatedAt: now}
+	res, err := s.d.Runtime.Apply(ctx, c, ports.Deploy{Ref: app.Ref(), Repo: repo, Revision: head, Manifest: m, Image: image,
+		PreviousFunctions: app.Functions})
+	if err != nil {
+		// The build is running: record the publish as failed, and remember
+		// every function that may exist now so a later publish removes it.
+		known := append(slices.Clone(app.Functions), res.Functions...)
+		slices.Sort(known)
+		if serr := s.d.Store.SetAppFunctions(ctx, app.ID, slices.Compact(known)); serr != nil {
+			s.d.Log.Error("recording functions after a failed deploy", "app", app.ID, "error", serr)
+		}
+		p.Phase, p.Message = ports.PublishFailed, "deploying failed: "+err.Error()
+		if serr := s.d.Store.CreatePublish(ctx, p); serr != nil {
+			s.d.Log.Error("recording a failed publish", "app", app.ID, "error", serr)
+		}
+		return ports.Publish{}, deployErr(err)
+	}
+	if err := s.d.Store.SetAppFunctions(ctx, app.ID, res.Functions); err != nil {
+		return ports.Publish{}, err
+	}
 	return p, s.d.Store.CreatePublish(ctx, p)
+}
+
+// deployErr turns the deploy ports' refusals into user errors.
+func deployErr(err error) error {
+	switch {
+	case errors.Is(err, ports.ErrInvalidApp):
+		return userErr(http.StatusUnprocessableEntity, "INVALID_APP", "%v", err)
+	case errors.Is(err, ports.ErrNameTaken):
+		return userErr(http.StatusConflict, "NAME_TAKEN", "%v", err)
+	}
+	return err
+}
+
+// conflictMarkers lists the files that still hold the conflict markers
+// studio's merge of main into the draft writes.
+func conflictMarkers(tree ports.FileTree) []string {
+	start, end := []byte("<<<<<<< "+ports.BranchDraft+"\n"), []byte(">>>>>>> "+ports.BranchMain+"\n")
+	var files []string
+	for p, b := range tree {
+		if (bytes.HasPrefix(b, start) || bytes.Contains(b, append([]byte("\n"), start...))) &&
+			(bytes.HasPrefix(b, end) || bytes.Contains(b, append([]byte("\n"), end...))) {
+			files = append(files, p)
+		}
+	}
+	slices.Sort(files)
+	return files
 }
 
 func shortSHA(sha string) string {
@@ -108,11 +159,6 @@ func shortSHA(sha string) string {
 		return sha[:8]
 	}
 	return sha
-}
-
-func hasFunctions(tree ports.FileTree) bool {
-	m, err := manifest.Parse(tree["rcs-app.yaml"])
-	return err == nil && len(m.Spec.Functions) > 0
 }
 
 // roundRunningFor reports a running round in the app's active session.
@@ -164,8 +210,12 @@ func (s *Service) PublishStatus(ctx context.Context, c ports.Caller, appID, id s
 	if p.AppID != appID {
 		return ports.Publish{}, ports.ErrNotFound
 	}
-	if p.Phase == ports.PublishLive || p.Phase == ports.PublishFailed {
+	if p.Phase == ports.PublishLive || p.Phase == ports.PublishFailed || p.Phase == ports.PublishSuperseded {
 		return p, nil
+	}
+	if all, err := s.d.Store.ListPublishes(ctx, appID); err == nil && len(all) > 0 && all[0].ID != p.ID {
+		p.Phase, p.Message, p.UpdatedAt = ports.PublishSuperseded, "replaced by a later publish", s.d.Now().UTC()
+		return p, s.d.Store.UpdatePublish(ctx, p)
 	}
 	app, err := s.d.Store.GetApp(ctx, appID)
 	if err != nil {

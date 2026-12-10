@@ -88,8 +88,52 @@ func (r *Runtime) check(m *manifest.Manifest) error {
 			return invalid("spec.service.env sets %s, which studio sets itself (RCS_* and PORT are reserved)", e.Name)
 		}
 	}
-	if r.cfg.NFS.Server == "" || r.cfg.NFS.ExportPath == "" {
-		return errors.New("studio has no nfs configured; an app needs it for its data (ask the platform team)")
+	return nil
+}
+
+// Check refuses what Apply would refuse, writing nothing.
+func (r *Runtime) Check(ctx context.Context, c ports.Caller, d ports.Deploy) error {
+	if d.Manifest != nil {
+		if err := r.check(d.Manifest); err != nil {
+			return err
+		}
+	}
+	if err := r.ownCapp(ctx, c, d); err != nil && !cappbackend.IsNotFound(err) {
+		return err
+	}
+	if d.Manifest == nil {
+		return nil
+	}
+	for _, f := range d.Manifest.Spec.Functions {
+		if err := r.ownFunction(ctx, c, d, f.Name); err != nil && !cappbackend.IsNotFound(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+// ownCapp returns the Capp's read error (not found included), or
+// ErrNameTaken when the Capp of the app's name does not track its image.
+func (r *Runtime) ownCapp(ctx context.Context, c ports.Caller, d ports.Deploy) error {
+	cp, err := r.backend.GetCapp(ctx, c, d.Ref.Cluster, d.Ref.Namespace, d.Ref.App)
+	if err != nil {
+		return err
+	}
+	if cp.ImageUpdate == nil || cp.ImageUpdate.Repository != imageRepository(d.Image) {
+		return fmt.Errorf("%w: Capp %s exists in %s and does not track this app's image; choose another app name", ports.ErrNameTaken, d.Ref.App, d.Ref.Namespace)
+	}
+	return nil
+}
+
+// ownFunction is ownCapp for a function: it must load this app's repository.
+func (r *Runtime) ownFunction(ctx context.Context, c ports.Caller, d ports.Deploy, fn string) error {
+	name := FunctionName(d.Ref.App, fn)
+	f, err := r.backend.GetFunction(ctx, c, d.Ref.Cluster, d.Ref.Namespace, name)
+	if err != nil {
+		return err
+	}
+	if d.Repo.CloneURL == "" || f.Source.URL != d.Repo.CloneURL {
+		return fmt.Errorf("%w: function %s exists in %s and is not this app's; rename the function", ports.ErrNameTaken, name, d.Ref.Namespace)
 	}
 	return nil
 }
@@ -108,13 +152,13 @@ func (r *Runtime) Apply(ctx context.Context, c ports.Caller, d ports.Deploy) (po
 		return ports.DeployResult{}, fmt.Errorf("runtime Secret: %w", err)
 	}
 	host := cl.AppHost(d.Ref.App, d.Ref.Namespace)
-	if err := r.applyCapp(ctx, c, d.Ref, r.cappRequest(d, host)); err != nil {
+	if err := r.applyCapp(ctx, c, d, r.cappRequest(d, host)); err != nil {
 		return ports.DeployResult{}, fmt.Errorf("Capp %s: %w", d.Ref.App, err)
 	}
 	var names []string
 	for _, f := range m.Spec.Functions {
 		if err := r.applyFunction(ctx, c, d, f); err != nil {
-			return ports.DeployResult{}, fmt.Errorf("function %s: %w", f.Name, err)
+			return ports.DeployResult{Functions: names}, fmt.Errorf("function %s: %w", f.Name, err)
 		}
 		names = append(names, f.Name)
 	}
@@ -124,7 +168,7 @@ func (r *Runtime) Apply(ctx context.Context, c ports.Caller, d ports.Deploy) (po
 		}
 		err := r.backend.DeleteFunction(ctx, c, d.Ref.Cluster, d.Ref.Namespace, FunctionName(d.Ref.App, old))
 		if err != nil && !cappbackend.IsNotFound(err) {
-			return ports.DeployResult{}, fmt.Errorf("deleting function %s: %w", old, err)
+			return ports.DeployResult{Functions: append(names, old)}, fmt.Errorf("deleting function %s: %w", old, err)
 		}
 	}
 	return ports.DeployResult{Functions: names, URL: "https://" + host}, nil
@@ -215,8 +259,9 @@ func (r *Runtime) cappRequest(d ports.Deploy, host string) capps.CappRequest {
 }
 
 // applyCapp creates the Capp, or replaces its spec when it exists.
-func (r *Runtime) applyCapp(ctx context.Context, c ports.Caller, ref ports.RepoRef, req capps.CappRequest) error {
-	_, err := r.backend.GetCapp(ctx, c, ref.Cluster, ref.Namespace, ref.App)
+func (r *Runtime) applyCapp(ctx context.Context, c ports.Caller, d ports.Deploy, req capps.CappRequest) error {
+	ref := d.Ref
+	err := r.ownCapp(ctx, c, d)
 	if cappbackend.IsNotFound(err) {
 		_, err = r.backend.CreateCapp(ctx, c, ref.Cluster, ref.Namespace, req)
 		if !cappbackend.IsConflict(err) {
@@ -248,7 +293,11 @@ func (r *Runtime) applyFunction(ctx context.Context, c ports.Caller, d ports.Dep
 	}
 	_, err := r.backend.CreateFunction(ctx, c, d.Ref.Cluster, d.Ref.Namespace, req)
 	if cappbackend.IsConflict(err) {
+		if err := r.ownFunction(ctx, c, d, f.Name); err != nil {
+			return err
+		}
 		_, err = r.backend.UpdateFunction(ctx, c, d.Ref.Cluster, d.Ref.Namespace, req.Name, req)
+		return err
 	}
 	return err
 }

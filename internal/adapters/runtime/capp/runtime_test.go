@@ -240,16 +240,6 @@ func TestApply_AuthDisabledRejected(t *testing.T) {
 	}
 }
 
-func TestApply_NFSRequired(t *testing.T) {
-	be, client := backendtest.New(t)
-	cfg := testConfig()
-	cfg.NFS.Server = ""
-	rt := New(Options{}, cfg, client, fakeAuth{}, ports.CredentialRefs{Registry: "studio-registry"})
-	if _, err := rt.Apply(ctx, alice, deploy(parse(t, baseManifest), "r1")); err == nil || len(be.Writes) != 0 {
-		t.Fatalf("published without nfs: %v", err)
-	}
-}
-
 func TestStatus(t *testing.T) {
 	be, rt := setup(t)
 	rt.Apply(ctx, alice, deploy(parse(t, baseManifest), "r1"))
@@ -268,5 +258,55 @@ func TestStatus(t *testing.T) {
 	st, _ = rt.Status(ctx, alice, ref)
 	if st.Ready || !st.ImageResolved || st.Message != "pulling" {
 		t.Fatalf("%+v", st)
+	}
+}
+
+func TestCheck_ForeignCappNameTaken(t *testing.T) {
+	be, rt := setup(t)
+	be.Put("ns1", "capps", "shop", map[string]any{"name": "shop", "image": "nginx"})
+	d := deploy(parse(t, baseManifest), "r1")
+	if err := rt.Check(ctx, alice, d); !errors.Is(err, ports.ErrNameTaken) || !strings.Contains(err.Error(), "Capp shop") {
+		t.Fatalf("check: %v", err)
+	}
+	if _, err := rt.Apply(ctx, alice, d); !errors.Is(err, ports.ErrNameTaken) {
+		t.Fatalf("apply: %v", err)
+	}
+	if got := be.WritesOf("capps"); len(got) != 0 {
+		t.Fatalf("foreign Capp written: %v", got)
+	}
+	// A Capp that tracks this app's image is this app's.
+	be.Put("ns1", "capps", "shop", map[string]any{"name": "shop", "imageUpdate": map[string]any{"repository": "registry.example.com/rcs-apps/c1/ns1/shop"}})
+	if err := rt.Check(ctx, alice, d); err != nil {
+		t.Fatalf("own Capp: %v", err)
+	}
+	// Without a manifest (app creation) only names are checked.
+	if err := rt.Check(ctx, alice, ports.Deploy{Ref: ref, Image: d.Image}); err != nil {
+		t.Fatalf("no manifest: %v", err)
+	}
+}
+
+func TestCheck_ForeignFunctionNameTaken(t *testing.T) {
+	be, rt := setup(t)
+	be.Put("ns1", "cfunc/functions", "shop-hook", map[string]any{"name": "shop-hook", "source": map[string]any{"url": "https://git.example.com/other.git"}})
+	d := deploy(parse(t, baseManifest+functions), "r1")
+	if err := rt.Check(ctx, alice, d); !errors.Is(err, ports.ErrNameTaken) || !strings.Contains(err.Error(), "shop-hook") {
+		t.Fatalf("check: %v", err)
+	}
+	// Apply stops at the foreign function and still reports the one it made.
+	res, err := rt.Apply(ctx, alice, d)
+	if !errors.Is(err, ports.ErrNameTaken) || !slices.Equal(res.Functions, []string{"report"}) {
+		t.Fatalf("apply: %+v %v", res, err)
+	}
+	be.Put("ns1", "cfunc/functions", "shop-hook", map[string]any{"name": "shop-hook", "source": map[string]any{"url": d.Repo.CloneURL}})
+	if err := rt.Check(ctx, alice, d); err != nil {
+		t.Fatalf("own function: %v", err)
+	}
+}
+
+func TestCheck_InvalidManifest(t *testing.T) {
+	be, rt := setup(t)
+	err := rt.Check(ctx, alice, deploy(parse(t, baseManifest+"  auth:\n    enabled: false\n"), "r1"))
+	if !errors.Is(err, ports.ErrInvalidApp) || len(be.Writes) != 0 {
+		t.Fatalf("%v %v", err, be.Writes)
 	}
 }

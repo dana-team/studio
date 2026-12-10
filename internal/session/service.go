@@ -184,6 +184,15 @@ func (s *Service) CreateApp(ctx context.Context, c ports.Caller, cluster, ns, na
 	} else if !errors.Is(err, ports.ErrNotFound) {
 		return ports.App{}, nil, err
 	}
+	// A Capp or ImageBuild of this name that is not this app's is never
+	// taken over; refuse before the repository is created.
+	refs, image := s.d.Credentials.Refs(), s.Image(ref)
+	if err := s.d.Builder.Check(ctx, c, ports.BuildSpec{Ref: ref, OutputImage: image, CloneSecret: refs.Git, PushSecret: refs.Registry}); err != nil {
+		return ports.App{}, nil, deployErr(err)
+	}
+	if err := s.d.Runtime.Check(ctx, c, ports.Deploy{Ref: ref, Image: image}); err != nil {
+		return ports.App{}, nil, deployErr(err)
+	}
 	repo, _, err := s.d.Git.EnsureRepo(ctx, ref)
 	if err != nil {
 		return ports.App{}, nil, err

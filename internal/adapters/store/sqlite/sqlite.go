@@ -432,7 +432,7 @@ func (s *Store) GetPublish(ctx context.Context, id string) (ports.Publish, error
 }
 
 func (s *Store) ListPublishes(ctx context.Context, appID string) ([]ports.Publish, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+publishCols+` FROM publishes WHERE app_id = ? ORDER BY started_at DESC`, appID)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+publishCols+` FROM publishes WHERE app_id = ? ORDER BY started_at DESC, rowid DESC`, appID)
 	if err != nil {
 		return nil, err
 	}

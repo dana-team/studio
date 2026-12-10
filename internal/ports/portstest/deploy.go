@@ -13,6 +13,13 @@ type Builder struct {
 	Specs    []ports.BuildSpec
 	Statuses []ports.BuildStatus
 	Err      error
+	CheckErr error
+}
+
+func (b *Builder) Check(ctx context.Context, c ports.Caller, s ports.BuildSpec) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.CheckErr
 }
 
 func (b *Builder) Ensure(ctx context.Context, c ports.Caller, s ports.BuildSpec) error {
@@ -39,8 +46,19 @@ func (b *Builder) Status(ctx context.Context, c ports.Caller, ref ports.RepoRef)
 type Runtime struct {
 	mu       sync.Mutex
 	Deploys  []ports.Deploy
+	Checked  []ports.Deploy
 	Statuses []ports.RuntimeStatus
 	Err      error
+	CheckErr error
+	// Partial is the functions Apply reports with Err.
+	Partial []string
+}
+
+func (r *Runtime) Check(ctx context.Context, c ports.Caller, d ports.Deploy) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Checked = append(r.Checked, d)
+	return r.CheckErr
 }
 
 func (r *Runtime) Apply(ctx context.Context, c ports.Caller, d ports.Deploy) (ports.DeployResult, error) {
@@ -48,7 +66,7 @@ func (r *Runtime) Apply(ctx context.Context, c ports.Caller, d ports.Deploy) (po
 	defer r.mu.Unlock()
 	r.Deploys = append(r.Deploys, d)
 	if r.Err != nil {
-		return ports.DeployResult{}, r.Err
+		return ports.DeployResult{Functions: r.Partial}, r.Err
 	}
 	var names []string
 	for _, f := range d.Manifest.Spec.Functions {

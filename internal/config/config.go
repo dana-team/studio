@@ -159,6 +159,13 @@ func (c *Config) validate() error {
 			}
 		}
 	}
+	// Every app is an image in the registry with its data on NFS (spec D8, D9).
+	if c.Registry.Host == "" {
+		errs = append(errs, errors.New("registry.host is required"))
+	}
+	if c.NFS.Server == "" || c.NFS.ExportPath == "" {
+		errs = append(errs, errors.New("nfs.server and nfs.exportPath are required"))
+	}
 	for name, p := range c.ports() {
 		if key := secretKey(&p.Options); key != "" {
 			errs = append(errs, fmt.Errorf("%s.options.%s: secrets come from environment variables, not the config file", name, key))

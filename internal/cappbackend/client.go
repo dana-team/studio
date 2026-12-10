@@ -207,3 +207,7 @@ func (c *Client) CreateImageBuild(ctx context.Context, caller ports.Caller, clus
 func (c *Client) UpdateImageBuild(ctx context.Context, caller ports.Caller, cluster, ns, name string, req ImageBuildUpdateRequest) (ImageBuildResponse, error) {
 	return send[ImageBuildResponse](ctx, c, caller.Token, http.MethodPut, nsPath(cluster, ns, "imagebuilds", name), req)
 }
+
+func (c *Client) DeleteImageBuild(ctx context.Context, caller ports.Caller, cluster, ns, name string) error {
+	return c.do(ctx, caller.Token, http.MethodDelete, nsPath(cluster, ns, "imagebuilds", name), nil, nil)
+}

@@ -566,14 +566,14 @@ These have no options; they decide how studio must be exposed and run.
 
 ### 8.9 Publishing: image (`builder`, driver `imagebuild`), app (`runtime`, driver `capp`), login (`appAuth`, driver `broker`)
 
-Publishing (`POST …/apps/:app/publish`) merges `studio/draft` into `main` as the user, then builds `main`'s head and deploys it, all through capp-backend as the user. **Sync** (`POST …/apps/:app/sync`) does the same for `main` as it is, with no merge: use it after a change made directly in GitLab. Before anything is pushed, studio checks the namespace prerequisites (§6): `studio-registry` and `studio-git` always, and the cfunc pool only when the app has functions. If one is missing, the answer is `412` with the list. If `main` changed outside studio in a way that conflicts, the answer is `409` and nothing is pushed; starting a session merges `main` into the draft so the conflict can be resolved there.
+Publishing (`POST …/apps/:app/publish`) merges `studio/draft` into `main` as the user, then builds `main`'s head and deploys it, all through capp-backend as the user. **Sync** (`POST …/apps/:app/sync`) does the same for `main` as it is, with no merge: use it after a change made directly in GitLab. Before anything is pushed, studio checks the namespace prerequisites (§6): `studio-registry` and `studio-git` always, and the cfunc pool only when the app has functions. If one is missing, the answer is `412` with the list. If `main` changed outside studio in a way that conflicts, the answer is `409 MAIN_CONFLICT` and nothing is pushed; starting a session merges `main` into the draft so the conflict can be resolved there. Publishing and creating an app need **edit rights** in the namespace, not only read access: studio checks, as the user, that they can list the namespace's Secrets (`403 EDIT_FORBIDDEN` otherwise).
 
 | Key | Default | Meaning |
 |---|---|---|
 | `registry.host` | required | the registry ImageBuild pushes to and Capps pull from |
 | `registry.project` | `rcs-apps` | image path prefix: `<host>/<project>/<cluster>/<namespace>/<app>:latest` |
 | `clusters[].appHostname` | required | the app's public hostname. It must contain `{app}` and `{namespace}`, resolve to the cluster's ingress (wildcard DNS), and be covered by a certificate the Capp operator can issue (`tlsEnabled: true`). Every DNS label must be at most 63 characters; studio refuses app names that would break this. |
-| `nfs.server`, `nfs.exportPath`, `nfs.capacity` | required, required, `1Gi` | app data (§5.4). Publishing is refused while they are unset. |
+| `nfs.server`, `nfs.exportPath`, `nfs.capacity` | required, required, `1Gi` | app data (§5.4). Studio refuses to start without the first two, as without `registry.host`. |
 | `cfunc.pool` | `studio-node` | the cfunc pool functions run in (§6) |
 | `runtime.options.size` | `small` | the Capp size when `rcs-app.yaml` sets no `spec.service.size` |
 
@@ -584,13 +584,21 @@ What a publish creates or updates, per app, in its namespace:
 - **Capp `<app>`**: container `app`; `imageUpdate` tracks `<image>` tag `latest` with `credentialsSecretRef: studio-registry`, so the operator rolls out each new build (§5.3 sets the polling interval). It also gets `imagePullSecrets: [studio-registry]`, `containerPort` from `spec.service.port`, the size, and **`maxReplicas: 1`** (one SQLite writer). The NFS volume `data` is mounted at `/data`, at `<exportPath>/<cluster>/<namespace>/<app>`. The route is `appHostname` with TLS. Env is `spec.service.env` plus the §8.1 variables. A later publish replaces the whole spec.
 - **cfunc functions `<app>-<function>`**: one per function in `rcs-app.yaml`. Each gets `pool`, `source {url, ref: <revision>, path: functions/<name>/dist/index.js, build: false}` (the bundle the build check committed), the runtime Secret as a secret volume, and the triggers (`http` with its path and method, `cron` with its schedule). A function removed from `rcs-app.yaml` is deleted on the next publish.
 
-Refused at publish (`422`, nothing deployed): `spec.auth.enabled: false` (generated apps always require login), and `spec.service.env` names starting with `RCS_` or equal to `PORT`.
+Refused **before anything is pushed or built** (main does not move):
+
+- `422 INVALID_APP`: `rcs-app.yaml` does not validate, `spec.auth.enabled: false` (generated apps always require login), or `spec.service.env` names starting with `RCS_` or equal to `PORT`;
+- `409 UNRESOLVED_CONFLICTS`: a file of the draft still has the `<<<<<<< studio/draft` … `>>>>>>> main` markers of a merge from `main`;
+- `409 NAME_TAKEN`: the namespace already has a Capp `<app>` that does not track this app's image, an ImageBuild `<app>` that pushes another image, or a function `<app>-<function>` that loads another repository. Studio never replaces a workload it did not create; creating an app with such a name is refused the same way.
+
+If deploying fails after the build has started (a quota, a cfunc error), the answer is the error and the publish is recorded as `failed` with it; functions created before the failure are remembered, so the next publish updates or deletes them. Publishing a revision whose build failed builds it again (studio recreates the ImageBuild, since the same spec would not start a build).
 
 **Publish status** (`GET …/apps/:app/publishes/:id`, which the UI polls) moves through these phases:
 
 - `building`, until the ImageBuild reports `Succeeded` for this revision (`Failed` gives `failed` with the build's message);
 - `deploying`, until the Capp is `Ready`, its image update is resolved, and the digest it runs equals the one the build pushed;
 - `live`.
+
+A publish that a newer publish or sync of the app replaces before it ends becomes `superseded`.
 
 **`appAuth` / `broker`** has no options. It points apps at studio's own login broker under `publicURL` (plan 4). An app that is published before plan 4 is deployed starts, but its login redirects to a page studio does not serve yet.
 
@@ -762,6 +770,9 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | publish answers 412 `PREREQUISITES_MISSING` | `studio-registry`, `studio-git` or the cfunc pool is missing in the namespace | `POST …/prerequisites/fix` (§6) |
 | publish answers 409 `MAIN_CONFLICT` | `main` was changed outside studio in a way that conflicts with the draft | start a session (it merges `main` into the draft) and let the agent resolve it |
 | publish answers 422 `INVALID_APP` | `spec.auth.enabled: false`, or `spec.service.env` sets `RCS_*` or `PORT` | fix `rcs-app.yaml` in a session and publish again |
+| publish answers 409 `UNRESOLVED_CONFLICTS` | a merge from `main` left conflict markers that no round resolved | open a session and ask the agent to resolve the listed files |
+| create or publish answers 409 `NAME_TAKEN` | a Capp, ImageBuild or function of that name exists that studio did not create | choose another app (or function) name, or remove the old workload |
+| create, session or publish answers 403 `EDIT_FORBIDDEN` | the user can read the namespace but not change it | ask a namespace admin for edit rights |
 | publish stays `building` | the ImageBuild has not observed this revision yet, or the BuildRun is queued | `kubectl get imagebuild <app> -o yaml` (`revision`, conditions) |
 | studio pod fails to start with `template … is not packed` | the image was built with `PACK_SKIP_LOCK=1`, or the template folder was replaced | rebuild the image with the SDK on the mirror (§4.4) |
 | studio pod fails with a `store:` or `database is locked` error in Capp mode | the NFS export is not writable by UID 65532, or `journalMode` is `wal` | fix the export permissions; the chart forces `delete` in Capp mode |

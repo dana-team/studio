@@ -15,9 +15,12 @@ func TestPublishRoutes(t *testing.T) {
 		t.Fatalf("publish %d %v", code, body)
 	}
 	id := body["id"].(string)
-	if code, body := doJSON(se.srv, "POST", base+"/sync", "t-alice", ""); code != 202 || body["kind"] != "sync" {
+	first := id
+	code, body = doJSON(se.srv, "POST", base+"/sync", "t-alice", "")
+	if code != 202 || body["kind"] != "sync" {
 		t.Fatalf("sync %d %v", code, body)
 	}
+	id = body["id"].(string)
 	if code, body := doJSON(se.srv, "GET", base+"/publishes", "t-alice", ""); code != 200 || len(body["items"].([]any)) != 2 {
 		t.Fatalf("list %d %v", code, body)
 	}
@@ -25,6 +28,9 @@ func TestPublishRoutes(t *testing.T) {
 	se.builder.Statuses[0].Revision = se.lastBuildRevision()
 	if code, body := doJSON(se.srv, "GET", base+"/publishes/"+id, "t-alice", ""); code != 200 || body["phase"] != ports.PublishFailed {
 		t.Fatalf("status %d %v", code, body)
+	}
+	if code, body := doJSON(se.srv, "GET", base+"/publishes/"+first, "t-alice", ""); code != 200 || body["phase"] != ports.PublishSuperseded {
+		t.Fatalf("replaced publish %d %v", code, body)
 	}
 	if code, _ := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps/other/publishes/"+id, "t-alice", ""); code != 404 {
 		t.Fatalf("publish under another app: %d", code)
