@@ -1,0 +1,18 @@
+{
+  "appId": "c1/ns1/shop",
+  "issuer": "https://studio.example.com",
+  "jwks": {
+    "keys": [
+      {
+        "alg": "EdDSA",
+        "crv": "Ed25519",
+        "kid": "K2Hw7HorI1IydLo_",
+        "kty": "OKP",
+        "use": "sig",
+        "x": "p_bfr484uJuozmSbWU-R5NAf3Ff5yUk99DteUKmYc2c"
+      }
+    ]
+  },
+  "nonce": "n0nce-for-the-sdk-fixture-0001",
+  "token": "eyJhbGciOiJFZERTQSIsImtpZCI6IksySHc3SG9ySTFJeWRMb18iLCJ0eXAiOiJKV1QifQ.eyJhdWQiOiJjMS9uczEvc2hvcCIsImV4cCI6NDkyMDgyNTYwMCwiZ3JvdXBzIjpbInRlYW0tYSJdLCJpYXQiOjE3NjcyMjU2MDAsImlzcyI6Imh0dHBzOi8vc3R1ZGlvLmV4YW1wbGUuY29tIiwianRpIjoiZWNjNTEwYjQxMjEwOTY1Zjc0YWE0NDBhYzg3ODEwYTUiLCJub25jZSI6Im4wbmNlLWZvci10aGUtc2RrLWZpeHR1cmUtMDAwMSIsInN1YiI6ImFsaWNlIn0.iJS_ZcRnWu4yqWA9aClddFqZ6tCIHNi-goa59eZn_7n8e8XeizxZTWm5MMYL7Irm0pRhKLPjBRQCqqPVF9h1AA"
+}

@@ -12,7 +12,8 @@ imagePullSecrets: []
 deployAs: Deployment
 
 # Secret (created by you) with the keys STUDIO_MODEL_API_KEY,
-# STUDIO_GITLAB_TOKEN, STUDIO_REGISTRY_PASSWORD and STUDIO_GIT_CLONE_TOKEN.
+# STUDIO_GITLAB_TOKEN, STUDIO_REGISTRY_PASSWORD, STUDIO_GIT_CLONE_TOKEN and
+# STUDIO_APP_AUTH_KEY (the login broker's Ed25519 signing key, PEM).
 existingSecret: studio-secrets
 
 # Deployment mode: the store lives on this ReadWriteOnce volume.

@@ -13,7 +13,7 @@ out=$(helm template studio "$chart" --namespace rcs-studio --set config.publicUR
 [ "$(count "$out" '^kind: Deployment$')" = 1 ] || fail "want one Deployment"
 [ "$(count "$out" '^kind: Capp$')" = 0 ] || fail "Deployment mode rendered a Capp"
 grep -q '^  replicas: 1$' <<<"$out" || fail "Deployment must have replicas: 1"
-for v in STUDIO_MODEL_API_KEY STUDIO_GITLAB_TOKEN STUDIO_REGISTRY_PASSWORD STUDIO_GIT_CLONE_TOKEN; do
+for v in STUDIO_MODEL_API_KEY STUDIO_GITLAB_TOKEN STUDIO_REGISTRY_PASSWORD STUDIO_GIT_CLONE_TOKEN STUDIO_APP_AUTH_KEY; do
   grep -A4 -- "- name: $v\$" <<<"$out" | grep -q 'name: studio-secrets' || fail "$v must come from existingSecret studio-secrets"
 done
 [ "$(count "$out" '^kind: PersistentVolumeClaim$')" = 1 ] || fail "want the PVC"

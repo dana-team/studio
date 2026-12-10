@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/dana-team/studio/internal/manifest"
 )
@@ -95,6 +96,15 @@ type Runtime interface {
 // AppAuthProvider gives generated apps the settings of their login (spec D11).
 type AppAuthProvider interface {
 	AppEnv(ref RepoRef) []EnvVar
+}
+
+// LoginBroker is an AppAuthProvider that logs users in to apps itself
+// (spec D11): studio serves its JWKS and hands out the tokens it issues.
+type LoginBroker interface {
+	// JWKS is {"keys":[{kty:"OKP",crv:"Ed25519",x,kid,alg:"EdDSA",use:"sig"}]}.
+	JWKS() []byte
+	// Issue signs a token for user to use appID, bound to one login's nonce.
+	Issue(user Caller, appID, nonce string, now time.Time) (token string, expires time.Time, err error)
 }
 
 // SecretSpec is a Secret studio places in a namespace.

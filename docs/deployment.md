@@ -381,7 +381,7 @@ The user who runs the fix needs, in capp-backend: create Secrets and cfunc pools
 | GitLab clone credential (builds) | `read_repository` on `rcs-apps` | ImageBuild clones the app repo | studio env `STUDIO_GIT_CLONE_TOKEN`, username `credentials.options.git.username`; copied into Secret `studio-git` in each namespace (§6) |
 | GitLab token (cfunc) | read on every `rcs-apps` repo | cfunc clones function code | capp-backend `secret.cfuncGitToken` |
 | Model API key | the coding model | the studio agent | studio env `STUDIO_MODEL_API_KEY` |
-| Login broker signing key | Ed25519 | tokens for generated apps | plan 4 |
+| Login broker signing key | Ed25519 private key (PKCS#8 PEM) | signs the login tokens of generated apps (§8.12) | studio env `STUDIO_APP_AUTH_KEY`; make one with `openssl genpkey -algorithm ed25519`. Rotating it logs every app user out once. |
 
 > **Risk (accepted for the POC):** studio's `shared` CredentialProvider copies **one** registry robot and **one** GitLab credential into every namespace that uses studio. Anyone who can create an ImageBuild or read Secrets in one of those namespaces can therefore push over another team's image, or clone another namespace's repository through a build.
 >
@@ -413,7 +413,7 @@ store:
 
 The subsections below (8.2 to 8.9) describe each port's POC adapter; §8.10 installs studio with Helm.
 
-- **Login broker keys and JWKS:** added by plan 4. Generated apps read `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL` and `RCS_AUTH_LOGIN_URL` from it.
+- **Login broker keys and JWKS:** studio signs app login tokens with `STUDIO_APP_AUTH_KEY` and serves the public key at `<publicURL>/.well-known/jwks.json` (§8.12). Generated apps read `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL` and `RCS_AUTH_LOGIN_URL` from it.
 - **Background functions:** added by plan 4 (access sync, idle workspace clean-up).
 
 ### 8.1 Generated app runtime contract
@@ -600,7 +600,7 @@ If deploying fails after the build has started (a quota, a cfunc error), the ans
 
 A publish that a newer publish or sync of the app replaces before it ends becomes `superseded`.
 
-**`appAuth` / `broker`** has no options. It points apps at studio's own login broker under `publicURL` (plan 4). An app that is published before plan 4 is deployed starts, but its login redirects to a page studio does not serve yet.
+**`appAuth` / `broker`** points apps at studio's own login broker under `publicURL` (§8.12). Its one option is `sessionTTL` (default `12h`, at most `24h`): how long a login to a generated app lasts. It needs the env var `STUDIO_APP_AUTH_KEY` (§7); without it studio does not start.
 
 ### 8.10 Installing studio with Helm
 
@@ -614,7 +614,8 @@ kubectl -n rcs-studio create secret generic studio-secrets \
   --from-literal=STUDIO_GITLAB_TOKEN=<GitLab token: api scope, Owner of the root group (§7)> \
   --from-literal=STUDIO_GIT_CLONE_TOKEN=<read_repository token for ImageBuild clones (§7)> \
   --from-literal=STUDIO_REGISTRY_PASSWORD=<registry robot password (§7)> \
-  --from-literal=STUDIO_MODEL_API_KEY=<model endpoint key; omit the key if the endpoint has no auth>
+  --from-literal=STUDIO_MODEL_API_KEY=<model endpoint key; omit the key if the endpoint has no auth> \
+  --from-file=STUDIO_APP_AUTH_KEY=<(openssl genpkey -algorithm ed25519)
 ```
 
 **2. Values** (`my-values.yaml`, annotated):
@@ -699,6 +700,30 @@ Studio serves its own web UI from the same address as its API (`publicURL`). The
 - **Unsupported mode:** capp-backend's `passthrough` mode is not supported, because it cannot tell studio who the user is (`whoami` answers 501).
 - **Caching:** files under `/assets/` have content hashes in their names and are cached for a year. Every other UI path returns `index.html` with `Cache-Control: no-cache` and `Content-Security-Policy: frame-ancestors 'none'`, so studio cannot be framed by another site.
 
+### 8.12 App login broker
+
+Generated apps log their users in through studio (spec D11). Nothing is configured per app.
+
+**The flow:**
+1. A user opens an app without a session. The app (SDK `@rcs/sdk` 0.3.0 or later) sets a short-lived `rcs_login_state` cookie and redirects to `<publicURL>/app-login?app=<cluster/namespace/app>&return=<path>&state=<state>`.
+2. Studio's `/app-login` page makes sure the user is logged in to studio (§8.11), then calls `POST /api/v1/app-login` as them.
+3. Studio checks who may use the app:
+   - When main's `rcs-app.yaml` lists `spec.auth.allowedUsers` or `allowedGroups`, the lists decide.
+   - Otherwise the user needs read access to the app's namespace, checked as them against capp-backend.
+   - Anyone else gets "You are not allowed to use this app".
+4. Studio signs a token for that one app: EdDSA, `aud` = the app id, `nonce` = the app's state, valid for `sessionTTL`. The page posts it to the app's `/_rcs/auth/callback` **in a form**, never in a URL.
+5. The app checks the state cookie against the form and the token's nonce, verifies the token with studio's JWKS, and keeps it as its session cookie until it expires.
+
+**What to configure:**
+- `STUDIO_APP_AUTH_KEY` (§7) and, optionally, `appAuth.options.sessionTTL` (§8.9).
+- Every app must be able to reach `<publicURL>/.well-known/jwks.json` (public, cached 5 minutes).
+
+**Limits:**
+- Access taken away from a user lasts in an app until their token expires (at most `sessionTTL`).
+- Rotating the key logs every app user out once.
+
+**Audit:** studio logs `app login` with the app and the user, never the token.
+
 ## 9. Verification after install
 
 1. **Workspace image** (§4.2 smoke test). Run it in the cluster too: create a Capp from the image with `WORKSPACE_TOKEN` set, upload the template tree, open a preview link in a browser, and check that edits hot-reload.
@@ -734,7 +759,7 @@ curl -s -X POST -H "Authorization: Bearer $T" $S/api/v1/sessions/$SID/preview-li
 # 6. Publish, then poll until live (a build takes minutes; the Capp picks the image up within pollInterval, §5.1).
 P=$(curl -s -X POST -H "Authorization: Bearer $T" $A/todo/publish | sed 's/.*"id":"\([^"]*\)".*/\1/')                # 202, phase building
 watch -n 10 "curl -s -H 'Authorization: Bearer $T' $A/todo/publishes/$P"                                               # building → deploying → live
-# 7. Open https://todo-<ns>.<apps domain>: it redirects to studio's login broker (plan 4).
+# 7. Open https://todo-<ns>.<apps domain>: it redirects to studio's /app-login, which sends you back logged in (§8.12).
 # 8. End the session: the workspace Capp and its Secret are deleted.
 curl -s -X DELETE -H "Authorization: Bearer $T" $S/api/v1/sessions/$SID                                               # 204
 ```

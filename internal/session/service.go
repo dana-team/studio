@@ -559,3 +559,21 @@ func (s *Service) startLogs(sess ports.Session, app ports.App) {
 		}
 	}()
 }
+
+// AppAccess is the app and its login rules (spec.auth of main's
+// rcs-app.yaml, the published version) for the login broker.
+func (s *Service) AppAccess(ctx context.Context, appID string) (ports.App, manifest.Auth, error) {
+	app, err := s.d.Store.GetApp(ctx, appID)
+	if err != nil {
+		return ports.App{}, manifest.Auth{}, err
+	}
+	tree, _, err := s.d.Git.ReadTree(ctx, repoOf(app), ports.BranchMain)
+	if err != nil {
+		return ports.App{}, manifest.Auth{}, err
+	}
+	m, err := manifest.Parse(tree["rcs-app.yaml"])
+	if err != nil {
+		return ports.App{}, manifest.Auth{}, fmt.Errorf("app %s: main's rcs-app.yaml: %w", appID, err)
+	}
+	return app, m.Spec.Auth, nil
+}

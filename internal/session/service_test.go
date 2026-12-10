@@ -1,8 +1,11 @@
 package session
 
 import (
+	"gopkg.in/yaml.v3"
+
 	"context"
 	"errors"
+	"github.com/dana-team/studio/internal/manifest"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -677,4 +680,34 @@ func TestSendMessage_DuringTakeoverGrace503(t *testing.T) {
 		t.Fatalf("after grace: %v", err)
 	}
 	e.waitRound(t, s.ID, 1)
+}
+
+func TestAppAccess_ReadsMainsAuth(t *testing.T) {
+	e := newEnv(t)
+	if _, _, err := e.svc.CreateApp(ctx, alice, "c1", "ns1", "shop"); err != nil {
+		t.Fatal(err)
+	}
+	app, auth, err := e.svc.AppAccess(ctx, "c1/ns1/shop")
+	if err != nil || app.Name != "shop" || len(auth.AllowedUsers) != 0 {
+		t.Fatalf("%+v %+v %v", app, auth, err)
+	}
+	main := e.git.Branch(ref("shop"), ports.BranchMain)
+	m, err := manifest.Parse(main.Tree["rcs-app.yaml"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Spec.Auth.AllowedUsers = []string{"bob"}
+	b, _ := yaml.Marshal(m)
+	tree := ports.FileTree{}
+	for k, v := range main.Tree {
+		tree[k] = v
+	}
+	tree["rcs-app.yaml"] = b
+	e.git.SetBranch(ref("shop"), ports.BranchMain, tree)
+	if _, auth, err := e.svc.AppAccess(ctx, "c1/ns1/shop"); err != nil || len(auth.AllowedUsers) != 1 || auth.AllowedUsers[0] != "bob" {
+		t.Fatalf("%+v %v", auth, err)
+	}
+	if _, _, err := e.svc.AppAccess(ctx, "c1/ns1/none"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("unknown app: %v", err)
+	}
 }

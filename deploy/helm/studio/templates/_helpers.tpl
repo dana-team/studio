@@ -40,7 +40,7 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
       containerPort: 8080
       protocol: TCP
   env:
-    {{- range list "STUDIO_MODEL_API_KEY" "STUDIO_GITLAB_TOKEN" "STUDIO_REGISTRY_PASSWORD" "STUDIO_GIT_CLONE_TOKEN" }}
+    {{- range list "STUDIO_MODEL_API_KEY" "STUDIO_GITLAB_TOKEN" "STUDIO_REGISTRY_PASSWORD" "STUDIO_GIT_CLONE_TOKEN" "STUDIO_APP_AUTH_KEY" }}
     - name: {{ . }}
       valueFrom:
         secretKeyRef:

@@ -32,6 +32,7 @@ type sessionEnv struct {
 	store   ports.Store
 	model   *portstest.Model
 	builder *portstest.Builder
+	git     *portstest.Git
 }
 
 // lastBuildRevision is the revision of the last build started.
@@ -57,7 +58,8 @@ func newSessionEnv(t *testing.T) *sessionEnv {
 	t.Cleanup(func() { st.Close() })
 	cfg := &config.Config{Clusters: []config.Cluster{{Name: "c1", AppHostname: "{app}.apps.example.com", WorkspaceHostname: "ws-{app}.apps.example.com"}}}
 	model, builder := &portstest.Model{}, &portstest.Builder{}
-	svc := session.New(session.Deps{Config: cfg, Store: st, Git: portstest.NewGit(), Access: &portstest.AccessSync{}, Template: portstest.Template{},
+	git := portstest.NewGit()
+	svc := session.New(session.Deps{Config: cfg, Store: st, Git: git, Access: &portstest.AccessSync{}, Template: portstest.Template{},
 		Preview: portstest.NewPreview(), Model: model, Builder: builder, Runtime: &portstest.Runtime{}, Credentials: portstest.Credentials{}, Prereqs: okPrereqs{}})
 	t.Cleanup(svc.Close)
 	clock := &testClock{t: time.Now()}
@@ -65,7 +67,7 @@ func newSessionEnv(t *testing.T) *sessionEnv {
 	RegisterApps(srv, svc)
 	RegisterSessions(srv, svc)
 	RegisterPublish(srv, svc)
-	return &sessionEnv{backend: f, clock: clock, srv: srv, svc: svc, store: st, model: model, builder: builder}
+	return &sessionEnv{backend: f, clock: clock, srv: srv, svc: svc, store: st, model: model, builder: builder, git: git}
 }
 
 // testClock is the API's clock; advancing it expires the access caches.
