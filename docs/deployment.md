@@ -480,6 +480,21 @@ What studio creates, per app:
 
 **Readiness:** studio polls `GET /_ws/files` every 2 s; after `readyTimeout` it reports the Capp's `Ready` condition message (e.g. an image pull error).
 
+### 8.7 The coding agent (`agent`)
+
+A round is one message from the user. The model edits the app only through studio's tools: `list_files`, `read_file`, `write_file`, `delete_file`, `run_check`, `add_entity`, `add_function` and `finish`. Every write goes to the session's draft and to the workspace as it happens, so the preview updates live.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `agent.maxSteps` | `60` | tool calls in one round; more ends the round as `step_limit` |
+| `agent.maxCheckAttempts` | `3` | `finish` calls whose checks fail before the round ends as `checks_failed` |
+| `agent.historyRounds` | `10` | earlier rounds (request and summary) sent to the model with a new one |
+
+- **What the model may write:** paths are relative, without `..`, `.git`, `node_modules`, a top-level `dist/` or `.data/`, a backslash or a control character, at most 512 bytes. The template refuses its own files (`Dockerfile`, `scripts/`, `server/main.ts` and others, see AGENTS.md rule 1) and build output (`functions/*/dist`). A file is at most 1 MiB. A refused call goes back to the model as an error, and nothing is written.
+- **Checks:** `finish` runs `install` first when `package.json` changed, then `typecheck`, `test` and `build` in order, stopping at the first failure, and then validates `rcs-app.yaml`. On success studio copies the build output (`package-lock.json`, `functions/*/dist/*`) from the workspace into the draft, and the round is committed to `studio/draft`. Each command runs in the workspace with the workspace's own time limit (5 min). The model sees the last 16 KiB of a failed command's output.
+- **When a round fails** (step limit, failing checks, a model or workspace error), nothing is committed; the edits stay in the session's draft and the user can send another message.
+- **Sizing:** a round costs at most `maxSteps` model calls plus `maxCheckAttempts` × (install + 3 checks) in the workspace. Raise `maxSteps` for weaker models that read many files; lower `historyRounds` if the model's context window is small (each round adds its request and summary).
+
 ---
 
 ## 9. Verification after install

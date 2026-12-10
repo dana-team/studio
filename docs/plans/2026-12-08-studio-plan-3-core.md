@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–10 are complete and pushed (last: `feat(core): workspace Capp preview provider and agent client`). Resume at Task 11 (agent loop and tools).** The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
+**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–11 are complete and pushed (last: `feat(core): agent loop with template tools and bounded checks`). Resume at Task 12 (sessions, rounds, event stream, app/session API, wiring every port in `main.go`).** Task 11 added `agent.Deps{Model, Workspace, Template, Limits}` and `agent.ErrWorkspace` (map it to `workspace_error`). The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
 
 **Goal:** Build the `studio` service: a Go API that lets a logged-in capp-backend user create an app in one of their namespaces, edit it by chat with a coding model against a live preview workspace, commit every round to git, and publish it as a Capp (plus cfunc functions) built by an ImageBuild.
 
@@ -336,7 +336,7 @@
   - Loop: system prompt = `Template.SystemPrompt()` + the file list + `rcs-app.yaml`; then `History` (earlier rounds as user request / assistant summary pairs, last `historyRounds`); then the request. Each model turn's tool calls run in order; each result goes back as a `tool` message; a bad call returns `{"error": "..."}` to the model, never aborts the round. On `finish`: if `package.json` changed this round, run `InstallCommand()` first; run every check in order, stopping at the first failure; parse `rcs-app.yaml`. All pass → read every `GeneratedPaths()` match from the workspace into `Files` and return. Otherwise the failures are the `finish` result and the loop continues, up to `maxCheckAttempts` finishes. More than `maxSteps` tool calls → `ErrStepLimit`. A model turn with no tool calls gets one reminder ("use tools; call finish when done"); a second → `ErrStepLimit`.
   - Events: `model.text` (transient), `tool.call {id, name, path?}`, `file.streaming {path, delta}` (transient), `file.written {path, bytes}`, `file.deleted {path}`, `check.started {name}`, `check.finished {name, exitCode, timedOut, outputTail}`, `tool.error {name, message}`.
 
-- [ ] **Step 1: Write the failing tests** with a scripted fake model (a queue of responses) and a fake workspace agent:
+- [x] **Step 1: Write the failing tests** with a scripted fake model (a queue of responses) and a fake workspace agent:
   - `TestCleanPath` (table; Review Focus 2): `../x`, `a/../../x`, `/etc/passwd`, `a\b`, `.git/config`, `x/.git/y`, `node_modules/x`, `dist/x`, `a\x00b` → error; `./web/a.tsx` → `web/a.tsx`.
   - `TestWriteFile_HostileArgsRejected` (Review Focus 2): each bad path, `Dockerfile`, `scripts/x`, `functions/a/dist/index.js`, and a 2 MiB content → the next model message contains a tool error; `Files` and the fake agent saw no write.
   - `TestRun_HappyPath`: write, run_check, finish → checks run in order, generated paths read back, `Result.Changed`.
@@ -347,10 +347,10 @@
   - `TestRun_StreamInterrupted` → `ErrModel` wrapping `ErrStreamInterrupted`, `Files` keeps the writes made before.
   - `TestRun_InvalidManifestBlocksFinish`.
   - `TestAddEntity_InvalidLeavesManifest`.
-- [ ] **Step 2:** Run `go test ./internal/agent/` → FAIL.
-- [ ] **Step 3:** Implement.
-- [ ] **Step 4:** Run → PASS. Add the `agent` settings to `docs/deployment.md` §8.
-- [ ] **Step 5:** Commit `feat(core): agent loop with template tools and bounded checks`.
+- [x] **Step 2:** Run `go test ./internal/agent/` → FAIL.
+- [x] **Step 3:** Implement.
+- [x] **Step 4:** Run → PASS. Add the `agent` settings to `docs/deployment.md` §8.
+- [x] **Step 5:** Commit `feat(core): agent loop with template tools and bounded checks`.
 
 ---
 
