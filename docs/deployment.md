@@ -120,7 +120,7 @@ All commands run from the studio repository root.
 npm ci                     # verified
 npm test                   # verified: builds the SDK, then 84 SDK + 29 workspace + 13 template tests pass
 npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
-npm pack -w sdk            # verified: rcs-sdk-0.1.0.tgz (dist + package.json)
+npm pack -w sdk            # rcs-sdk-0.2.0.tgz (dist + package.json)
 npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)
 ```
 
@@ -369,14 +369,16 @@ The subsections below (8.2 onwards) describe each port's POC adapter. They are f
 
 Studio sets these on every generated app. They are listed here so operators can debug an app.
 
+Functions get no environment variables of their own (cfunc mounts Secrets, it does not set env), so their values come from the files of `/secrets/<namespace>/studio-rt-<app>/`, the runtime Secret `studio-rt-<app>` as Fission mounts it. The SDK reads them at start (`mountedEnv`), and a real environment variable wins over a file. `RCS_SECRETS_ROOT` moves the `/secrets` root (tests only). If the same app's Secret is mounted from two namespaces, the SDK refuses to start.
+
 | Variable | Main Capp | Functions | Workspace (preview) |
 |---|---|---|---|
 | `PORT` | `8080` | — | — |
-| `RCS_APP_ID` | `<cluster>/<namespace>/<app>` | — | — |
-| `RCS_DATA_PROVIDER` | `sqlite` | `http` | `sqlite` (throwaway file in `.data/`) |
+| `RCS_APP_ID` | `<cluster>/<namespace>/<app>` | same (file) | — |
+| `RCS_DATA_PROVIDER` | `sqlite` | `http` (file) | `sqlite` (throwaway file in `.data/`) |
 | `RCS_DATA_SQLITE_PATH` | path on the NFS mount | — | default |
-| `RCS_DATA_URL` | — | the main Capp's internal URL + `/_rcs/data` | — |
-| `RCS_DATA_TOKEN` | required: the endpoint refuses to start without it | same value | random |
+| `RCS_DATA_URL` | — | the main Capp's internal URL + `/_rcs/data` (file) | — |
+| `RCS_DATA_TOKEN` | required: the endpoint refuses to start without it | same value (file) | random |
 | `RCS_AUTH_MODE` | `broker` | — | `preview` |
 | `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL`, `RCS_AUTH_LOGIN_URL` | from the login broker (plan 4) | — | — |
 | `RCS_MANIFEST_PATH` | default `./rcs-app.yaml` | not used: the manifest is built into the bundle | default |

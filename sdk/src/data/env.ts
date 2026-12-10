@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { loadManifest, type Manifest } from "../manifest.js";
 import { createData } from "./entity.js";
 import { HttpProvider } from "./http.js";
@@ -32,9 +34,50 @@ function appManifest(): Manifest {
   return process.env.RCS_MANIFEST_JSON ? (JSON.parse(process.env.RCS_MANIFEST_JSON) as Manifest) : loadManifest();
 }
 
-/** Entity access configured from the environment and the app's manifest. */
+function isDir(p: string): boolean {
+  try {
+    return statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The app's runtime Secret as Fission mounts it into a function:
+ * <root>/<namespace>/studio-rt-<appName>/<key>, one file per key. Functions
+ * get no environment variables of their own, so they read their settings
+ * here. No mount gives {}; the same app mounted from two namespaces is an
+ * error, since studio could not tell which one is meant.
+ */
+export function mountedEnv(appName: string, root = process.env.RCS_SECRETS_ROOT ?? "/secrets"): Record<string, string> {
+  if (!isDir(root)) return {};
+  const secret = `studio-rt-${appName}`;
+  const matches = readdirSync(root)
+    .sort()
+    .map((ns) => join(root, ns, secret))
+    .filter(isDir);
+  const [dir] = matches;
+  if (dir === undefined) return {};
+  if (matches.length > 1) {
+    throw new Error(`@rcs/sdk: the runtime secret ${secret} is mounted more than once: ${matches.join(", ")}`);
+  }
+  const env: Record<string, string> = {};
+  for (const key of readdirSync(dir)) {
+    // Kubernetes keeps the real files under hidden ..data directories.
+    if (key.startsWith("..")) continue;
+    const file = join(dir, key);
+    if (statSync(file).isFile()) env[key] = readFileSync(file, "utf8");
+  }
+  return env;
+}
+
+/**
+ * Entity access configured from the environment and the app's manifest. The
+ * mounted runtime Secret fills in what the environment does not set.
+ */
 export function dataFromEnv(manifest: Manifest = appManifest(), env: NodeJS.ProcessEnv = process.env) {
-  return createData(providerFromEnv(manifest, env), manifest);
+  const merged = { ...mountedEnv(manifest.metadata.name, env.RCS_SECRETS_ROOT ?? "/secrets"), ...env };
+  return createData(providerFromEnv(manifest, merged), manifest);
 }
 
 let shared: ReturnType<typeof dataFromEnv> | undefined;

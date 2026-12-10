@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–12 are complete and pushed (last: `feat(core): sessions, rounds, event stream and the app and session API`). Resume at Task 13 (SDK `mountedEnv`, SDK 0.2.0).** `main.go` now wires every port except builder/runtime/appAuth (Task 14). Fakes of every port are in `internal/ports/portstest` (Task 14 adds Builder/Runtime fakes there). The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
+**Status:** Approved by the user (2026-12-08; go-git kept, see Task 6). **Implementation in progress, inline, on `main`.** **Tasks 1–13 are complete and pushed (last: `feat(sdk): functions read the runtime secret Fission mounts`). Resume at Task 14 (Builder, Runtime, AppAuth broker env, publish).** `main.go` now wires every port except builder/runtime/appAuth (Task 14). Fakes of every port are in `internal/ports/portstest` (Task 14 adds Builder/Runtime fakes there). The ledger `.superpowers/sdd/2026-12-08-studio-plan-3-core/progress.md` (git-ignored) has one `Task N: complete` line per finished task plus every ruling; if it is lost, `git log` and the ticked steps below are the record. Resume at the first task without ticks. Not yet wired in `cmd/studio/main.go`: Git, AccessSync, Template, Model and Preview adapters are registered but only Store and Credentials are built; Task 12 wires the rest.
 
 **Goal:** Build the `studio` service: a Go API that lets a logged-in capp-backend user create an app in one of their namespaces, edit it by chat with a coding model against a live preview workspace, commit every round to git, and publish it as a Capp (plus cfunc functions) built by an ImageBuild.
 
@@ -399,11 +399,11 @@ Fission functions get no environment variables of their own (cfunc's `FunctionRe
 - Produces `export function mountedEnv(appName: string, root = process.env.RCS_SECRETS_ROOT ?? "/secrets"): Record<string, string>`: reads every file in `<root>/*/studio-rt-<appName>/` (exactly one match, else `{}` when none and an error naming the matches when more than one); keys are file names. `dataFromEnv` uses `{ ...mountedEnv(manifest.metadata.name), ...env }` (real env wins).
 - The runtime Secret keys (Task 14 writes them): `RCS_DATA_PROVIDER=http`, `RCS_DATA_URL`, `RCS_DATA_TOKEN`, `RCS_APP_ID`.
 
-- [ ] **Step 1: Write the failing tests:** `"reads the mounted runtime secret"` (temp root `ns1/studio-rt-app/RCS_DATA_URL` …); `"real env wins over files"`; `"no mount gives {}"`; `"two namespaces with the same app is an error"`; the build test `"data function bundle stays under 64 KiB and never loads node:sqlite"` still passes.
-- [ ] **Step 2:** Run `npm test -w sdk` → FAIL.
-- [ ] **Step 3:** Implement with `node:fs` sync calls.
-- [ ] **Step 4:** Run root `npm test` and `npm run typecheck` → PASS.
-- [ ] **Step 5:** Commit `feat(sdk): functions read the runtime secret Fission mounts`.
+- [x] **Step 1: Write the failing tests:** `"reads the mounted runtime secret"` (temp root `ns1/studio-rt-app/RCS_DATA_URL` …); `"real env wins over files"`; `"no mount gives {}"`; `"two namespaces with the same app is an error"`; the build test `"data function bundle stays under 64 KiB and never loads node:sqlite"` still passes.
+- [x] **Step 2:** Run `npm test -w sdk` → FAIL.
+- [x] **Step 3:** Implement with `node:fs` sync calls.
+- [x] **Step 4:** Run root `npm test` and `npm run typecheck` → PASS.
+- [x] **Step 5:** Commit `feat(sdk): functions read the runtime secret Fission mounts`.
 
 ---
 
