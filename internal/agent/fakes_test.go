@@ -126,6 +126,12 @@ func (fakeTemplate) InstallCommand() string                  { return "install" 
 func (fakeTemplate) GeneratedPaths() []string {
 	return []string{"package-lock.json", "functions/*/dist/index.js"}
 }
+func (fakeTemplate) CheckContent(p string, data []byte) error {
+	if p == "package.json" && strings.Contains(string(data), `"test":"true"`) {
+		return fmt.Errorf("package.json scripts are the template's checks and may not be changed")
+	}
+	return nil
+}
 func (fakeTemplate) Writable(p string) error {
 	if p == "Dockerfile" || p == "package-lock.json" || strings.HasPrefix(p, "scripts/") {
 		return fmt.Errorf("%s may not be changed", p)

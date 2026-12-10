@@ -126,4 +126,7 @@ type Template interface {
 	InstallCommand() string
 	GeneratedPaths() []string
 	Writable(path string) error
+	// CheckContent refuses content the template protects in a writable file
+	// (ts-react-hono: package.json's scripts, which are the checks).
+	CheckContent(path string, data []byte) error
 }

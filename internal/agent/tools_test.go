@@ -208,3 +208,35 @@ func TestWriteFile_FileDirectoryCollision(t *testing.T) {
 		}
 	}
 }
+
+// Content the template protects (package.json scripts) is a tool error.
+func TestWriteFile_TemplateContentRule(t *testing.T) {
+	h := newHarness(t,
+		calls(call("write_file", map[string]string{"path": "package.json", "content": `{"scripts":{"test":"true"}}`})),
+		calls(call("finish", map[string]string{"summary": "done"})),
+	)
+	if _, err := h.run("go"); err != nil {
+		t.Fatal(err)
+	}
+	if res := h.model.toolResults(1); len(res) != 1 || !strings.Contains(res[0], "scripts") {
+		t.Fatalf("tool result %q", res)
+	}
+	if len(h.files.writes) != 0 || len(h.ws.puts) != 0 {
+		t.Fatalf("written: %v %v", h.files.writes, h.ws.puts)
+	}
+}
+
+// add_entity names the field types the schema accepts.
+func TestAddEntity_DescribesSchemaTypes(t *testing.T) {
+	for _, d := range toolDefs() {
+		if d.Name != "add_entity" {
+			continue
+		}
+		b, _ := json.Marshal(d.Parameters)
+		if !strings.Contains(string(b), "datetime") || strings.Contains(string(b), "boolean, date ") {
+			t.Fatalf("add_entity parameters: %s", b)
+		}
+		return
+	}
+	t.Fatal("no add_entity tool")
+}

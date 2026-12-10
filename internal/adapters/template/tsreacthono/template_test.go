@@ -1,6 +1,7 @@
 package tsreacthono
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -132,5 +133,46 @@ func TestFixedLists(t *testing.T) {
 	sp := tp.SystemPrompt()
 	if !strings.HasPrefix(sp, "# Rules for changing this app") || !strings.Contains(sp, "run_check") || !strings.Contains(sp, "finish") {
 		t.Fatalf("prompt:\n%s", sp)
+	}
+}
+
+// The checks are package.json's scripts: the model may add dependencies but
+// not change the scripts (a round ends only when the checks pass, spec D7).
+func TestCheckContent_PackageScriptsLocked(t *testing.T) {
+	dir := skeletonDir(t)
+	tp := newTemplate(t, dir)
+	orig, err := os.ReadFile(filepath.Join(dir, "package.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pkg map[string]any
+	if err := json.Unmarshal(orig, &pkg); err != nil {
+		t.Fatal(err)
+	}
+	deps, _ := pkg["dependencies"].(map[string]any)
+	if deps == nil {
+		deps = map[string]any{}
+	}
+	deps["zod"] = "^4.0.0"
+	pkg["dependencies"] = deps
+	withDep, _ := json.MarshalIndent(pkg, "", "  ")
+	if err := tp.CheckContent("package.json", withDep); err != nil {
+		t.Fatalf("added dependency refused: %v", err)
+	}
+	pkg["scripts"].(map[string]any)["test"] = "true"
+	cheat, _ := json.Marshal(pkg)
+	if err := tp.CheckContent("package.json", cheat); err == nil || !strings.Contains(err.Error(), "scripts") {
+		t.Fatalf("changed scripts: %v", err)
+	}
+	delete(pkg, "scripts")
+	none, _ := json.Marshal(pkg)
+	if err := tp.CheckContent("package.json", none); err == nil {
+		t.Fatal("removed scripts accepted")
+	}
+	if err := tp.CheckContent("package.json", []byte("{not json")); err == nil {
+		t.Fatal("invalid JSON accepted")
+	}
+	if err := tp.CheckContent("web/src/App.tsx", []byte("anything")); err != nil {
+		t.Fatalf("other file: %v", err)
 	}
 }

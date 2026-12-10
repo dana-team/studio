@@ -110,6 +110,7 @@ func (Template) InstallCommand() string { return "install" }
 func (Template) GeneratedPaths() []string {
 	return []string{"package-lock.json", "functions/*/dist/index.js"}
 }
+func (Template) CheckContent(string, []byte) error { return nil }
 func (Template) Writable(p string) error {
 	if p == "Dockerfile" || strings.HasPrefix(p, "scripts/") {
 		return fmt.Errorf("%s may not be changed", p)

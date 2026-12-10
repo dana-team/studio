@@ -3,12 +3,14 @@
 package tsreacthono
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 
@@ -37,6 +39,8 @@ type Template struct {
 	opts    Options
 	version string
 	prompt  string
+	// scripts is package.json's scripts: the checks, which no app changes.
+	scripts map[string]any
 }
 
 func init() {
@@ -75,7 +79,43 @@ func New(o Options) (*Template, error) {
 	if err != nil {
 		return nil, fmt.Errorf("template: %w", err)
 	}
-	return &Template{opts: o, version: m.Spec.Template.Version, prompt: string(rules) + toolRules}, nil
+	scripts, err := packageScripts(filepath.Join(o.Dir, "package.json"))
+	if err != nil {
+		return nil, err
+	}
+	return &Template{opts: o, version: m.Spec.Template.Version, prompt: string(rules) + toolRules, scripts: scripts}, nil
+}
+
+func packageScripts(file string) (map[string]any, error) {
+	b, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("template: %w", err)
+	}
+	var pkg struct {
+		Scripts map[string]any `json:"scripts"`
+	}
+	if err := json.Unmarshal(b, &pkg); err != nil || len(pkg.Scripts) == 0 {
+		return nil, fmt.Errorf("template %s has no scripts", file)
+	}
+	return pkg.Scripts, nil
+}
+
+// CheckContent refuses a package.json whose scripts differ from the
+// template's: they are the typecheck, test and build checks.
+func (t *Template) CheckContent(p string, data []byte) error {
+	if p != "package.json" {
+		return nil
+	}
+	var pkg struct {
+		Scripts map[string]any `json:"scripts"`
+	}
+	if err := json.Unmarshal(data, &pkg); err != nil {
+		return fmt.Errorf("package.json is not valid JSON: %v", err)
+	}
+	if !reflect.DeepEqual(pkg.Scripts, t.scripts) {
+		return errors.New("package.json scripts are the template's checks and may not be changed (AGENTS.md rule 1); keep \"scripts\" exactly as it is and change only dependencies")
+	}
+	return nil
 }
 
 func (t *Template) ID() string             { return ID }
