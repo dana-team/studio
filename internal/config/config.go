@@ -38,6 +38,10 @@ type Config struct {
 		Timeout time.Duration `yaml:"timeout"`
 	} `yaml:"cappBackend"`
 	Clusters []Cluster `yaml:"clusters"`
+	// Web.Dir holds the built web UI (index.html, assets/).
+	Web struct {
+		Dir string `yaml:"dir"`
+	} `yaml:"web"`
 	Registry struct {
 		Host    string `yaml:"host"`
 		Project string `yaml:"project"`
@@ -126,6 +130,7 @@ func (c *Config) defaults() {
 		}
 	}
 	set(&c.Listen, ":8080")
+	set(&c.Web.Dir, "/opt/studio/web")
 	set(&c.Registry.Project, "rcs-apps")
 	set(&c.NFS.Capacity, "1Gi")
 	set(&c.Cfunc.Pool, "studio-node")

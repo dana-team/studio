@@ -686,6 +686,19 @@ What it creates:
 
 ---
 
+### 8.11 Web UI and login
+
+Studio serves its own web UI from the same address as its API (`publicURL`). There is no separate UI Deployment and no CORS to configure.
+
+- **Where the UI comes from:** `web.dir` in `studio.yaml` (default `/opt/studio/web`, where the image puts the built UI). If the directory is missing, studio logs `web UI not served` once and serves only the API.
+- **How users log in:** the login is capp-backend's own. Studio passes two calls through to capp-backend without a token:
+  - `GET /api/v1/auth/mode` tells the UI which login form to show.
+  - `POST /api/v1/auth/login` takes `{username, password}` in capp-backend's `openshift` and `ldap` modes and answers `{accessToken, expiresAt}`. Studio drops the refresh token, so when the token expires the user logs in again.
+  - Users can also paste a token they already have (for example `oc whoami -t`).
+- **What studio never does:** it never logs or stores the password, and the login answer carries `Cache-Control: no-store`.
+- **Unsupported mode:** capp-backend's `passthrough` mode is not supported, because it cannot tell studio who the user is (`whoami` answers 501).
+- **Caching:** files under `/assets/` have content hashes in their names and are cached for a year. Every other UI path returns `index.html` with `Cache-Control: no-cache` and `Content-Security-Policy: frame-ancestors 'none'`, so studio cannot be framed by another site.
+
 ## 9. Verification after install
 
 1. **Workspace image** (§4.2 smoke test). Run it in the cluster too: create a Capp from the image with `WORKSPACE_TOKEN` set, upload the template tree, open a preview link in a browser, and check that edits hot-reload.

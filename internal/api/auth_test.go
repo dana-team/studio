@@ -31,6 +31,17 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 		w.Header().Set("Content-Type", "application/json")
 		switch {
+		case r.URL.Path == "/api/v1/auth/mode":
+			io.WriteString(w, `{"mode":"openshift"}`)
+		case r.URL.Path == "/api/v1/auth/login":
+			var in struct{ Username, Password string }
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			if in.Username != "alice" || in.Password != "pw" {
+				w.WriteHeader(401)
+				io.WriteString(w, `{"error":{"code":"UNAUTHORIZED","message":"invalid credentials"}}`)
+				return
+			}
+			io.WriteString(w, `{"accessToken":"t-alice","refreshToken":"r-1","expiresAt":"2026-12-10T12:00:00Z"}`)
 		case r.URL.Path == "/api/v1/auth/whoami":
 			f.whoami.Add(1)
 			switch token {

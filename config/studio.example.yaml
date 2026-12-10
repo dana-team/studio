@@ -3,6 +3,8 @@
 # STUDIO_REGISTRY_PASSWORD, STUDIO_GIT_CLONE_TOKEN). See docs/deployment.md §8.
 
 listen: ":8080"                          # default :8080
+web:
+  dir: /opt/studio/web                   # the built web UI (image default); empty or missing: UI not served
 publicURL: https://studio.example.com    # required: studio's own URL (login broker issuer)
 
 cappBackend:

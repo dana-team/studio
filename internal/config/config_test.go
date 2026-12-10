@@ -45,6 +45,9 @@ func TestLoad_Defaults(t *testing.T) {
 	if c.CappBackend.Timeout != 30*time.Second || c.Registry.Project != "rcs-apps" || c.Cfunc.Pool != "studio-node" || c.Cfunc.Flavor != "node" {
 		t.Fatalf("defaults: %+v", c)
 	}
+	if c.Web.Dir != "/opt/studio/web" {
+		t.Fatalf("web.dir default %q", c.Web.Dir)
+	}
 }
 
 func TestLoad_RequiresPublicURLAndBackend(t *testing.T) {
