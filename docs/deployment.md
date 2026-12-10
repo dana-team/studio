@@ -91,7 +91,7 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 
 ### 3.2 npm packages
 
-Every npm package the template and the workspace need is pinned in the repository's `package-lock.json`. This prints the full list as `name@version`, including the native binaries of every platform (esbuild, rolldown, lightningcss, TypeScript 7). Mirror all of them, because the build runs on Alpine (musl) and developers may run on other platforms. **Verified** (155 packages at the time of writing):
+Every npm package the template, the workspace and studio's web UI need is pinned in the repository's `package-lock.json`. This prints the full list as `name@version`, including the native binaries of every platform (esbuild, rolldown, lightningcss, TypeScript 7). Mirror all of them, because the build runs on Alpine (musl) and developers may run on other platforms. **Verified** (211 packages at the time of writing):
 
 ```bash
 node -e '
@@ -131,7 +131,7 @@ All commands run from the studio repository root.
 
 ```bash
 npm ci                     # verified
-npm test                   # verified: builds the SDK, then 100 SDK + 29 workspace + 15 template tests pass
+npm test                   # verified: builds the SDK, then 100 SDK + 29 workspace + 24 web UI + 15 template tests pass
 npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
 npm pack -w sdk            # rcs-sdk-0.3.0.tgz (dist + package.json)
 npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)

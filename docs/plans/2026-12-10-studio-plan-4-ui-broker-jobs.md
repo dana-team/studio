@@ -4,7 +4,7 @@
 
 > **Progress tracking:** tick each step's checkbox as it completes, and keep the **Status** line below current. That line is where to pick back up if a session stops.
 
-**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–3 done.** **Resume at Task 4** (web UI foundation: workspace, API client, event stream, login pages). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
+**Status:** Approved 2026-12-10; executing inline (native), one final review at the end. **Tasks 1–4 done.** **Resume at Task 5** (web UI: namespaces, apps, prerequisites, publishing). Ledger: `.superpowers/sdd/2026-12-10-studio-plan-4-ui-broker-jobs/progress.md` (git-ignored).
 
 **Goal:** Make studio usable end to end from a browser: a web UI over plan 3's API (log in, pick a namespace, create an app, edit it by chat beside a live preview, publish), the login broker that lets users into published apps, and the background jobs that clean up, sync access and track publishes with no user present.
 
@@ -158,7 +158,7 @@
 - [x] **Step 5: Verify:** `npm test && npm run typecheck`. Expected: PASS.
 - [x] **Step 6: Commit:** `feat(sdk): app login callback by form POST with state; 0.3.0`
 
-### Task 4: Web UI foundation: workspace, API client, event stream, login pages
+### Task 4: Web UI foundation: workspace, API client, event stream, login pages ✅
 
 **Files:**
 - Create:
@@ -189,7 +189,7 @@
   - `LoginPage`: mode from `/api/v1/auth/mode`; a username/password form plus "use a token"; afterwards it goes to `next` (same-origin paths only).
   - `AppLoginPage` (`/app-login?app&return&state`): without a token, it goes to login and back. With one it calls `POST /api/v1/app-login`, builds a hidden `<form method="POST" action={action}>` with the three fields and submits it. On a 403 it shows "You are not allowed to use this app".
 
-- [ ] **Step 1: Write the failing tests**
+- [x] **Step 1: Write the failing tests**
   - `client`: `sends the bearer token`; `401 clears the token and redirects to login with next`; `error bodies become ApiError with code and details`.
   - `events`:
     - `parses id, event and data across chunk boundaries`;
@@ -198,10 +198,10 @@
     - `stops on 404`.
   - `AppLoginPage`: `posts a form with token, state and return to the action`; `no token goes to login and back`; `403 shows not allowed`.
   - `LoginPage`: `logs in and returns to next`; `refuses an absolute next`.
-- [ ] **Step 2: Run them:** `npm install && npm test -w web`. Expected: FAIL.
-- [ ] **Step 3: Implement** the foundation and the two pages.
-- [ ] **Step 4: Verify:** `npm test && npm run typecheck && npm run build -w web`. Expected: PASS, and `web/dist/index.html` exists.
-- [ ] **Step 5: Commit:** `feat(web): UI foundation, API client, event stream, login pages`
+- [x] **Step 2: Run them:** `npm install && npm test -w web`. Expected: FAIL.
+- [x] **Step 3: Implement** the foundation and the two pages.
+- [x] **Step 4: Verify:** `npm test && npm run typecheck && npm run build -w web`. Expected: PASS, and `web/dist/index.html` exists.
+- [x] **Step 5: Commit:** `feat(web): UI foundation, API client, event stream, login pages`
 
 ### Task 5: Web UI: namespaces, apps, prerequisites, publishing
 
