@@ -69,6 +69,28 @@ function safeReturn(value: string | undefined): string {
   return `${url.pathname}${url.search}${url.hash}`;
 }
 
+const HTML_ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+
+function escapeHtml(s: string): string {
+  return s.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]!);
+}
+
+/**
+ * A refused callback: the login went stale (another tab started a newer
+ * one, or the state cookie expired on the login page). A page, not JSON:
+ * the user is in a browser, and opening the app again starts a new login.
+ */
+function loginFailed(c: Context, returnTo: string): Response {
+  const href = escapeHtml(returnTo);
+  return c.html(
+    `<!doctype html><html><head><meta charset="utf-8"><title>Login expired</title></head>` +
+      `<body style="font-family:system-ui,sans-serif;margin:48px"><h1>Your login expired</h1>` +
+      `<p>The login took too long or was started again in another tab.</p>` +
+      `<p><a href="${href}">Open the app again</a> to log in.</p></body></html>`,
+    401,
+  );
+}
+
 function sameState(a: string, b: string): boolean {
   const x = Buffer.from(a);
   const y = Buffer.from(b);
@@ -203,11 +225,12 @@ export function rcsAuth(opts: RcsAuthOptions = {}): MiddlewareHandler {
     }
     const token = field(form["token"]);
     const state = field(form["state"]);
+    const returnTo = safeReturn(field(form["return"]));
     const cookie = getCookie(c, STATE_COOKIE);
-    if (!cookie || !state || !sameState(cookie, state)) return c.json({ error: "invalid login state" }, 401);
+    if (!cookie || !state || !sameState(cookie, state)) return loginFailed(c, returnTo);
     const verified = await verify(token);
     if (!verified || typeof verified.nonce !== "string" || !sameState(verified.nonce, state)) {
-      return c.json({ error: "invalid login token" }, 401);
+      return loginFailed(c, returnTo);
     }
     setCookie(c, SESSION_COOKIE, token!, {
       httpOnly: true,
@@ -217,7 +240,7 @@ export function rcsAuth(opts: RcsAuthOptions = {}): MiddlewareHandler {
       maxAge: Math.min(MAX_COOKIE_AGE, Math.max(0, verified.exp - Math.floor(Date.now() / 1000))),
     });
     deleteCookie(c, STATE_COOKIE, stateCookie);
-    return c.redirect(safeReturn(field(form["return"])), 303);
+    return c.redirect(returnTo, 303);
   }
 
   return async (c, next) => {

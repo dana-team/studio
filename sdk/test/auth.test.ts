@@ -173,6 +173,17 @@ describe("broker mode", () => {
     expect(res.headers.getSetCookie().some((c) => c.startsWith("rcs_session="))).toBe(false);
   });
 
+  // A login that went stale (two tabs, a long wait on the login page) is a
+  // browser on a page, not an API client: it gets a page that starts over.
+  it("answers a refused callback with a page that leads back to the app", async () => {
+    const res = await callback(app(m), { token: await token({ nonce: STATE }), state: STATE, return: "/notes?id=2&x=<b>" }, OTHER_STATE);
+    expect(res.status).toBe(401);
+    expect(res.headers.get("content-type")).toMatch(/text\/html/);
+    const body = await res.text();
+    expect(body).toContain('href="/notes?id=2&amp;x=%3Cb%3E"');
+    expect(body).not.toContain("<b>");
+  });
+
   it("refuses GET on the callback", async () => {
     const res = await app(m).request(`/_rcs/auth/callback?token=${await token({ nonce: STATE })}&state=${STATE}`, {
       headers: { cookie: `rcs_login_state=${STATE}` },
