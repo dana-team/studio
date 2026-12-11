@@ -44,6 +44,20 @@ func (s *Service) Sync(ctx context.Context, c ports.Caller, appID string) (ports
 }
 
 func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind string) (ports.Publish, error) {
+	// One at a time per app: two would race to merge, and to create the
+	// same ImageBuild, Capp and functions. Studio runs as one replica.
+	s.mu.Lock()
+	if s.publishing[appID] {
+		s.mu.Unlock()
+		return ports.Publish{}, userErr(http.StatusConflict, "PUBLISH_RUNNING", "this app is being published; try again when that publish has started")
+	}
+	s.publishing[appID] = true
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.publishing, appID)
+		s.mu.Unlock()
+	}()
 	app, err := s.d.Store.GetApp(ctx, appID)
 	if err != nil {
 		return ports.Publish{}, err
@@ -87,6 +101,9 @@ func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind strin
 		_, err := s.d.Git.Merge(ctx, repo, ports.BranchDraft, ports.BranchMain, s.author(ctx, c), "studio: publish", false)
 		if errors.Is(err, ports.ErrMergeConflict) {
 			return ports.Publish{}, userErr(http.StatusConflict, "MAIN_CONFLICT", "main changed outside studio; start a session to merge it")
+		}
+		if errors.Is(err, ports.ErrBaseMoved) {
+			return ports.Publish{}, userErr(http.StatusConflict, "MAIN_MOVED", "main changed while publishing; publish again")
 		}
 		if err != nil {
 			return ports.Publish{}, err

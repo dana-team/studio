@@ -36,6 +36,10 @@ type Git struct {
 	EnsureErr error
 	// Conflicts, when set, are the files Merge reports as conflicting.
 	Conflicts []string
+	// MergeErr, when set, is what Merge returns (e.g. ErrBaseMoved).
+	MergeErr error
+	// BeforeMerge, when set, runs at the start of each Merge.
+	BeforeMerge func()
 	// BeforeCommit, when set, runs before each commit (to move a branch).
 	BeforeCommit func(repo, branch string)
 	treeReads    int
@@ -142,6 +146,9 @@ func (g *Git) Commit(ctx context.Context, r ports.Repo, branch, base string, ch 
 }
 
 func (g *Git) Merge(ctx context.Context, r ports.Repo, from, into string, a ports.Author, msg string, allowConflicts bool) (ports.MergeResult, error) {
+	if g.BeforeMerge != nil {
+		g.BeforeMerge()
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	bs, err := g.repo(r)
@@ -151,6 +158,9 @@ func (g *Git) Merge(ctx context.Context, r ports.Repo, from, into string, a port
 	f, t := bs[from], bs[into]
 	if f == nil || t == nil {
 		return ports.MergeResult{}, ports.ErrBranchNotFound
+	}
+	if g.MergeErr != nil {
+		return ports.MergeResult{}, g.MergeErr
 	}
 	if len(g.Conflicts) > 0 && !allowConflicts {
 		return ports.MergeResult{Conflicts: g.Conflicts}, ports.ErrMergeConflict

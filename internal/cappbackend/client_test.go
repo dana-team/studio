@@ -161,4 +161,3 @@ func TestClient_PasswordLoginRefused(t *testing.T) {
 		t.Fatalf("err %v", err)
 	}
 }
-

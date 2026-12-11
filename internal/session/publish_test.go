@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -121,6 +122,48 @@ func TestPublish_MainConflict409NothingPushed(t *testing.T) {
 	}
 	if len(e.builder.Specs) != 0 || len(e.runtime.Deploys) != 0 {
 		t.Fatal("built or deployed")
+	}
+}
+
+// main moved between the merge's read and its push (another publish, or a
+// push outside studio): the user publishes again, so it is a 409, not a 500.
+func TestPublish_MainMoved409(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.committedRound(t, s, 1, "web/App.tsx", "mine")
+	e.git.MergeErr = fmt.Errorf("main: %w", ports.ErrBaseMoved)
+	_, err := e.svc.Publish(ctx, alice, a.ID)
+	var se *Error
+	if !errors.As(err, &se) || se.Status != 409 || se.Code != "MAIN_MOVED" {
+		t.Fatalf("err %v", err)
+	}
+	if len(e.builder.Specs) != 0 || len(e.runtime.Deploys) != 0 {
+		t.Fatal("built or deployed")
+	}
+}
+
+// One publish of an app at a time: a second one while the first runs would
+// race it to create the same ImageBuild, Capp and functions.
+func TestPublish_OneAtATime(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	s := e.session(t, alice, a.ID)
+	e.committedRound(t, s, 1, "web/App.tsx", "mine")
+	var second error
+	e.git.BeforeMerge = func() {
+		e.git.BeforeMerge = nil
+		_, second = e.svc.Sync(ctx, bob, a.ID)
+	}
+	if _, err := e.svc.Publish(ctx, alice, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	var se *Error
+	if !errors.As(second, &se) || se.Status != 409 || se.Code != "PUBLISH_RUNNING" {
+		t.Fatalf("second publish: %v", second)
+	}
+	if _, err := e.svc.Sync(ctx, alice, a.ID); err != nil {
+		t.Fatalf("after the first: %v", err)
 	}
 }
 

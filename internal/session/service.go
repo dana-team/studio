@@ -88,6 +88,8 @@ type Service struct {
 	logs    map[string]context.CancelFunc
 	trees   map[string]cachedTree
 	closed  bool
+	// publishing holds the apps with a publish or sync in progress.
+	publishing map[string]bool
 
 	// access caches each app's login rules (AppAccess), by app id.
 	accessMu sync.Mutex
@@ -113,7 +115,7 @@ func New(d Deps) *Service {
 		d.Log = slog.Default()
 	}
 	return &Service{d: d, bus: newBus(), running: map[string]*runningRound{}, logs: map[string]context.CancelFunc{}, trees: map[string]cachedTree{},
-		access: map[string]cachedAccess{}}
+		access: map[string]cachedAccess{}, publishing: map[string]bool{}}
 }
 
 // Close cancels running rounds and log forwarding and waits for the rounds.
