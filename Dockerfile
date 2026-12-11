@@ -2,12 +2,8 @@
 # (Studio's UI is the RCS console's Studio section, in capp-frontend.) Build from the repository root:
 #
 #   docker build -t studio \
-#     --build-arg GO_IMAGE=registry.internal/library/golang:1.27-alpine \
-#     --build-arg NODE_IMAGE=registry.internal/library/node:24-alpine \
-#     --build-arg RUNTIME_IMAGE=registry.internal/distroless/static:nonroot \
-#     --build-arg GOPROXY=https://goproxy.internal \
 #     --build-arg SDK_VERSION=0.3.1 \
-#     --build-arg NPM_REGISTRY=https://npm.internal/ .
+#     --build-arg NPM_REGISTRY=https://npm.example.com/ .
 #
 # Packing the template generates its package-lock.json against NPM_REGISTRY,
 # so @rcs/sdk@SDK_VERSION must already be published there (docs/deployment.md
@@ -15,20 +11,15 @@
 # refuses to start with a template that has no lockfile, so mount a packed
 # template over /opt/studio/templates/ts-react-hono to run such an image.
 #
-# No image, module source or registry has a public default (docs/deployment.md
-# §3): GO_IMAGE (Go 1.27.1 or later), NODE_IMAGE (Node 24), RUNTIME_IMAGE (a
-# static base with CA certificates and a non-root user) and GOPROXY (the Go
-# module mirror) are required. The Go build uses the image's toolchain
-# (GOTOOLCHAIN=local) and checks modules against go.sum only (GOSUMDB=off),
-# so it contacts nothing but GOPROXY.
-ARG GO_IMAGE
-ARG NODE_IMAGE
-ARG RUNTIME_IMAGE
+# Air-gapped builds: point GO_IMAGE, NODE_IMAGE and RUNTIME_IMAGE at the
+# mirror, and GOPROXY at the Go module mirror (docs/deployment.md §3).
+ARG GO_IMAGE=golang:1.27-alpine
+ARG NODE_IMAGE=node:24-alpine
+ARG RUNTIME_IMAGE=gcr.io/distroless/static:nonroot
 
 FROM ${GO_IMAGE} AS build
 ARG GOPROXY
-RUN test -n "$GOPROXY" || { echo "build arg GOPROXY is required (the Go module mirror)" >&2; exit 1; }
-ENV CGO_ENABLED=0 GOFLAGS=-trimpath GOTOOLCHAIN=local GOSUMDB=off
+ENV CGO_ENABLED=0 GOFLAGS=-trimpath
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download

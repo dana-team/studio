@@ -74,11 +74,15 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 
 ## 3. Air-gapped installation
 
-Studio, the images it builds and the apps it generates run with **no internet access**. Nothing in studio's code, Dockerfiles, Helm chart or generated apps has a public default: every image, package source and endpoint is a setting that you point at a mirror or an internal service, and a build or a start without it fails with a message naming the setting. This section lists everything to mirror (§3.1 to §3.4), every setting that names a mirror or a service (§3.5), the network paths that remain (§3.6) and what the other RCS components need (§3.7).
+**Deployed, studio runs with no internet access.** That covers studio itself, the preview workspaces, the in-cluster builds of app images (ImageBuild), the generated apps and their functions: none of them reaches the internet, and every image, package source and endpoint they use is a setting that you point at a mirror or an internal service.
+
+**Building studio's own images is not part of that.** The studio image and the workspace image are built on a connected machine (CI), so their Dockerfiles keep public defaults, and their build args only optionally name mirrors. The images are then pushed to your internal registry. The same holds for the other RCS components' images (§3.7).
+
+This section lists everything the cluster needs mirrored (§3.1 to §3.4), every setting that names a mirror or a service (§3.5), the network paths that remain (§3.6) and the other RCS components' runtime defaults (§3.7).
 
 ### 3.1 Container images
 
-Mirror these into your registry. "Setting" is where you give the mirrored reference; none has a default.
+Mirror these into your registry. "Setting" is where you give the mirrored reference. The settings used in the cluster have no public default; the build args of studio's own images (`NODE_IMAGE`, `GO_IMAGE`, `RUNTIME_IMAGE`, the workspace `BASE_IMAGE`) do, since those images are built on a connected machine.
 
 | Image | Used by | Setting |
 |---|---|---|
@@ -119,21 +123,13 @@ npm's `allowScripts` blocks esbuild's `postinstall` script. That is harmless: th
 
 ### 3.4 Go modules
 
-The studio image compiles studio from source, so its build needs the Go modules in `go.sum`. Run a Go module proxy mirror (Athens, Artifactory or Nexus Go proxy) and pass `--build-arg GOPROXY=https://goproxy.internal` (required; list what to mirror with `go list -m all` on a connected machine). The Dockerfile sets:
-
-- `GOTOOLCHAIN=local`: the build uses the Go of `GO_IMAGE` and never downloads a toolchain. `go.mod` asks for Go 1.27.1, so an older `GO_IMAGE` fails with a version error instead of fetching one.
-- `GOSUMDB=off`: modules are checked against the hashes in the repository's `go.sum`, which lists every module, and `sum.golang.org` is never asked.
-
-To build without a module proxy, vendor on a connected machine (`go mod vendor`), add `COPY vendor vendor` to the `build` stage, drop its `go mod download` step and pass any `GOPROXY` (for example `off`).
-
-No Go module is downloaded at runtime.
+Go modules are needed only to build the studio image, on a connected machine; `GOPROXY` is optional. No Go module is downloaded at runtime.
 
 ### 3.5 Settings that name a mirror or a service
 
 | Setting | Names | Where |
 |---|---|---|
-| studio image build args `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE`, `GOPROXY`, `NPM_REGISTRY` | the images of §3.1, the Go module mirror, the npm mirror (the template's lockfile is generated against it) | §4.4 |
-| workspace image build args `BASE_IMAGE`, `NPM_REGISTRY` | the Node 24 image, the npm mirror | §4.2 |
+| studio image build arg `NPM_REGISTRY` | the npm mirror the cluster uses: the template's lockfile is generated against it (the other build args are optional, §4.4) | §4.4 |
 | `template.options.baseImage`, `template.options.npmRegistry` | the Node 24 image and npm mirror of every new app: written into its `Dockerfile` (`ARG` defaults) and `.npmrc` | §8.4 |
 | `preview.options.image` | the workspace image | §8.6 |
 | `registry.host` | the registry app images are pushed to and pulled from | §8.9 |
@@ -165,16 +161,15 @@ Generated code follows the same rule: the template's `AGENTS.md` tells the codin
 
 ### 3.7 Other RCS components
 
-Studio depends on capp-backend, the RCS console (capp-frontend) and container-app-operator. Their own internet dependencies are not changed by this repository; check them when you mirror the platform:
+Studio depends on capp-backend, the RCS console (capp-frontend) and container-app-operator. Their images are built on a connected machine too; these are the defaults that matter in a disconnected cluster:
 
 | Component | Default that reaches the internet | Set it to your mirror |
 |---|---|---|
 | capp-backend chart | `image.repository: ghcr.io/dana-team/capp-backend` | `image.repository` |
 | capp-backend chart values | `resources.cfunc.registryPrefix: ghcr.io/fission` (the Fission environment images) | `resources.cfunc.registryPrefix` |
-| capp-backend images | `deploy/Dockerfile` and `deploy/Dockerfile.capp-mcp` use `golang:1.27` and `gcr.io/distroless/static:nonroot` with no build args; `deploy/Dockerfile.cappctl` downloads kubectl and helm from `dl.k8s.io` and `get.helm.sh` | build on a connected machine, or change the Dockerfiles to take mirror build args |
-| capp-backend `/docs` | the embedded Scalar bundle loads fonts from `fonts.scalar.com` and, with no `proxyUrl` set, sends "Send request" calls (with their `Authorization` header) through `proxy.scalar.com` | capp-backend change: `withDefaultFonts: false` and `proxyUrl: ""` in the page's Scalar configuration |
-| RCS console chart and image | `image.repository: ghcr.io/dana-team/capp-frontend`; the `Dockerfile` uses `node:20-alpine` and `caddy:2-alpine` with no build args, and runs `npm ci` against the public registry | `image.repository`; build the image with an npm mirror |
-| container-app-operator chart and image | `ghcr.io/dana-team/container-app-operator`; the `Dockerfile` uses `golang:1.27` and `gcr.io/distroless/static:nonroot` | the chart's image values |
+| capp-backend `/docs` | the embedded Scalar bundle loads fonts from `fonts.scalar.com` and sends "Send request" calls (with their `Authorization` header) through `proxy.scalar.com` | capp-backend change: `withDefaultFonts: false` and `proxyUrl: ""` in the page's Scalar configuration (`docs/review/2026-12-11-pre-production-review.md`) |
+| RCS console chart | `image.repository: ghcr.io/dana-team/capp-frontend` | `image.repository` |
+| container-app-operator chart | `ghcr.io/dana-team/container-app-operator` | the chart's image values |
 
 ---
 
@@ -213,7 +208,7 @@ docker build -f workspace/Dockerfile \
 docker push registry.internal/rcs-studio/workspace:<version>
 ```
 
-Both build args are required. Verified with Docker 29.9.3 (image size 415 MB) when `BASE_IMAGE` still defaulted to `node:24-alpine` and `NPM_REGISTRY` was optional; the build since requiring them is not verified. The push is not verified.
+Both build args are optional: `BASE_IMAGE` defaults to `node:24-alpine` and npm uses its public registry without `NPM_REGISTRY`, because the image is built on a connected machine (§3). Verified with the default `BASE_IMAGE` and no `NPM_REGISTRY`, using Docker 29.9.3 (image size 415 MB). The push is not verified.
 
 The image contains:
 
@@ -274,7 +269,7 @@ Stages:
 2. **`template`** runs `scripts/pack-template.mjs` (§4.1) into `/opt/studio/templates/ts-react-hono`. It needs `@rcs/sdk@SDK_VERSION` on the mirror. `--build-arg PACK_SKIP_LOCK=1` skips the lockfile for a local build only; studio refuses to start with that template unless you mount a packed one over it. Verified outside Docker, with `--skip-lock`.
 3. The **runtime** stage contains only the binary (`/usr/local/bin/studio`) and the template. It runs as user 65532 and listens on 8080. Studio runs no other program: git is go-git in the process, SQLite is pure Go.
 
-Every build arg above is required: none has a public default (§3). **Verified** with Docker 29.9.3 against the public registries, before those defaults were removed, with `--build-arg PACK_SKIP_LOCK=1` (no mirror holds `@rcs/sdk` there) and the smoke test below with a packed template mounted over the image's. Plan 4 verified that build; plan 3 could only run the stage commands one by one.
+The image build args are optional (`GO_IMAGE`, `NODE_IMAGE` and `RUNTIME_IMAGE` default to the public images, and Go uses its public proxy without `GOPROXY`), because the image is built on a connected machine (§3). `NPM_REGISTRY` should name the npm mirror the cluster uses: the template's `package-lock.json` is generated against it. **Verified** with Docker 29.9.3 against the public registries, before those defaults were removed, with `--build-arg PACK_SKIP_LOCK=1` (no mirror holds `@rcs/sdk` there) and the smoke test below with a packed template mounted over the image's. Plan 4 verified that build; plan 3 could only run the stage commands one by one.
 
 **Smoke test:**
 
