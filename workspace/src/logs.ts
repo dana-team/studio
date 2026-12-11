@@ -3,7 +3,20 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { appEnv } from "./exec.js";
 
-/** The app's dev server (npm run dev), with its recent output for the log stream. */
+/** Waits between restarts of a dev server that exited: doubling from firstMs up to maxMs. */
+export interface RestartDelay {
+  firstMs: number;
+  maxMs: number;
+}
+
+/** A dev server that ran this long before exiting is restarted after firstMs again. */
+const STABLE_MS = 60_000;
+
+/**
+ * The app's dev server (npm run dev), with its recent output for the log
+ * stream. When it exits on its own (a crash), it is started again after a
+ * delay, so a later fix to the code brings the preview back.
+ */
 export class DevProcess {
   readonly lines: string[] = [];
   private child: ChildProcess | undefined;
@@ -16,7 +29,13 @@ export class DevProcess {
     private readonly argv: string[],
     private readonly cwd: string,
     private readonly maxLines = 500,
-  ) {}
+    private readonly restartDelay: RestartDelay = { firstMs: 1000, maxMs: 30_000 },
+  ) {
+    this.delay = restartDelay.firstMs;
+  }
+
+  private delay: number;
+  private pending: NodeJS.Timeout | undefined;
 
   get pid(): number | undefined {
     return this.child?.pid;
@@ -29,7 +48,10 @@ export class DevProcess {
   }
 
   start(): void {
+    clearTimeout(this.pending);
+    this.pending = undefined;
     if (this.stopped || this.child) return;
+    const started = Date.now();
     const [cmd, ...args] = this.argv;
     // Its own process group, so stop() also ends the servers npm starts.
     const child = spawn(cmd!, args, { cwd: this.cwd, env: appEnv(), detached: true, stdio: ["ignore", "pipe", "pipe"] });
@@ -40,7 +62,14 @@ export class DevProcess {
     child.on("error", (err) => this.push(`[dev process failed to start: ${err.message}]`));
     child.on("exit", (code, signal) => {
       this.push(`[dev process exited: ${code ?? signal}]`);
-      if (this.child === child) this.child = undefined;
+      // Not ended by kill() (which clears this.child first): it crashed.
+      if (this.child !== child) return;
+      this.child = undefined;
+      if (this.stopped) return;
+      if (Date.now() - started >= STABLE_MS) this.delay = this.restartDelay.firstMs;
+      this.push(`[restarting the dev process in ${Math.round(this.delay / 1000)}s]`);
+      this.pending = setTimeout(() => this.enqueue(async () => this.start()), this.delay);
+      this.delay = Math.min(this.delay * 2, this.restartDelay.maxMs);
     });
   }
 
@@ -79,6 +108,7 @@ export class DevProcess {
   /** Stops the dev process for good: later starts and queued restarts do nothing. */
   stop(): Promise<void> {
     this.stopped = true;
+    clearTimeout(this.pending);
     return this.enqueue(() => this.kill());
   }
 

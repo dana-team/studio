@@ -135,14 +135,6 @@ func (c *Client) PasswordLogin(ctx context.Context, username, password string) (
 	return send[TokenPair](ctx, c, "", http.MethodPost, path("auth", "login"), map[string]string{"username": username, "password": password})
 }
 
-// AuthMode is capp-backend's auth mode (openshift, ldap, passthrough, ...).
-func (c *Client) AuthMode(ctx context.Context) (string, error) {
-	r, err := get[struct {
-		Mode string `json:"mode"`
-	}](ctx, c, "", path("auth", "mode"))
-	return r.Mode, err
-}
-
 // ── namespaces ──
 
 func (c *Client) ListNamespaces(ctx context.Context, caller ports.Caller, cluster string) (namespaces.NamespaceListResponse, error) {

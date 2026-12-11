@@ -441,7 +441,7 @@ Functions get no environment variables of their own (cfunc mounts Secrets, it do
 | `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL`, `RCS_AUTH_LOGIN_URL` | `<publicURL>`, `<publicURL>/.well-known/jwks.json`, `<console.url>/app-login` (studio's login broker, §8.12) | — | — |
 | `RCS_MANIFEST_PATH` | default `./rcs-app.yaml` | not used: the manifest is built into the bundle | default |
 
-Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `/_rcs/auth/callback` (login callback), `/api/me` (current user).
+Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `/_rcs/auth/callback` (login callback), `/api/me` (current user). On the workspace: `/_ws/*` (agent API) and `/_rcs/preview-login`.
 
 **App login (SDK 0.3.0 and later).** A browser without a valid session that asks for a page is sent to `RCS_AUTH_LOGIN_URL?app=<id>&return=<path>&state=<state>`, and the app sets two cookies over the flow:
 
@@ -452,7 +452,7 @@ Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `
 
 The broker page returns the token by an auto-submitted form: `POST /_rcs/auth/callback` with `token`, `state` and `return`. The callback accepts it only when the state cookie is present, equals the form's `state`, and equals the token's `nonce` claim; otherwise it answers 401. On success it answers `303` to `return` (a same-site path, else `/`). `GET` on the callback answers 405, so a token never travels in a URL. An API call without a session gets 401 (no redirect): the template's `api()` helper (`web/src/api.ts`) reloads the page once, which goes through login. If a token cannot be checked at all (the JWKS cannot be fetched, no key matches), the app logs `@rcs/sdk/auth: could not check a login token: …`; an expired or invalid token is not logged.
 
-**Cross-origin requests (SDK 0.3.1 and later).** Every app and every workspace preview is served under the same apps domain, so another app's page is *same-site*: `SameSite=Lax` does not keep `rcs_session` off its form posts. With auth enabled (broker or preview mode), the middleware therefore answers `403 {"error":"cross-origin request refused"}` to a `POST`, `PUT`, `PATCH` or `DELETE` whose `Sec-Fetch-Site` is not `same-origin` or `none`, or, from a browser that sends no `Sec-Fetch-Site`, whose `Origin` is not the request's host (`Host` or `X-Forwarded-Host`). A client that sends neither header (not a browser) is let through. `/_rcs/data` and the callback are exempt. An app built with SDK 0.3.0 gets this check when it is upgraded to 0.3.1 (`npm install @rcs/sdk@0.3.1` in the app, then publish). On the workspace: `/_ws/*` (agent API) and `/_rcs/preview-login`.
+**Cross-origin requests (SDK 0.3.1 and later).** Every app and every workspace preview is served under the same apps domain, so another app's page is *same-site*: `SameSite=Lax` does not keep `rcs_session` off its form posts. With auth enabled (broker or preview mode), the middleware therefore answers `403 {"error":"cross-origin request refused"}` to a `POST`, `PUT`, `PATCH` or `DELETE` whose `Sec-Fetch-Site` is not `same-origin` or `none`, or, from a browser that sends no `Sec-Fetch-Site`, whose `Origin` is not the request's host (`Host` or `X-Forwarded-Host`). A client that sends neither header (not a browser) is let through. `/_rcs/data` and the callback are exempt. An app built with SDK 0.3.0 gets this check when it is upgraded to 0.3.1 (`npm install @rcs/sdk@0.3.1` in the app, then publish).
 
 ### 8.2 Store (`store`, driver `sqlite`)
 
@@ -881,7 +881,7 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | app logs `database is locked` | NFS locking unavailable, or two writers (main Capp scaled above 1) | NFSv4 or NFSv3 with `lockd`; keep the main Capp at one replica (§5.4) |
 | main Capp crash-loops with `RCS_DATA_TOKEN must be set` / `RCS_AUTH_MODE must be …` | runtime env missing | check the app's env against §8.1 |
 | preview shows "Open this preview from Studio" | no valid `rcs_preview` cookie: link expired (60 s, single use), session expired (12 h), workspace restarted, or the browser blocked the cookie | open the preview from Studio again; behind plain HTTP set `PREVIEW_COOKIE_SECURE=false` |
-| preview shows "The preview is starting" | Vite is not up yet, or the dev process crashed | check the workspace logs (`/_ws/logs`); studio restarts the dev process with `/_ws/restart` |
+| preview shows "The preview is starting" | Vite is not up yet, or the dev process crashed | check the workspace logs (`/_ws/logs`). The agent starts a crashed dev process again by itself (after 1 s, doubling up to 30 s), so a round that fixes the code brings the preview back; `POST /_ws/restart` restarts it at once |
 | tree upload answers 400 | the archive has a symlink, hard link, absolute path or `..` entry, or is not a tar.gz | upload regular files and directories only |
 | `whoami` answers 501 | capp-backend runs `auth.mode: passthrough` | use `openshift` or `ldap` (§5.2) |
 | `POST …/apps` answers 400 `INVALID_NAME` | the name is not 1–40 lowercase letters, digits and dashes, starts with `studio-`, or makes a hostname label longer than 63 | choose a shorter name; check `appHostname`/`workspaceHostname` (§8.9) |

@@ -162,10 +162,3 @@ func TestClient_PasswordLoginRefused(t *testing.T) {
 	}
 }
 
-func TestClient_AuthMode(t *testing.T) {
-	c, rec := server(t, 200, `{"mode":"ldap"}`)
-	mode, err := c.AuthMode(ctx)
-	if err != nil || mode != "ldap" || rec.path != "/api/v1/auth/mode" || rec.auth != "" {
-		t.Fatalf("%q %v %+v", mode, err, rec)
-	}
-}

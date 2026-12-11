@@ -197,10 +197,6 @@ func (a *agentClient) Exec(ctx context.Context, command string) (ports.ExecResul
 	return ports.ExecResult{ExitCode: out.ExitCode, Output: out.Output, TimedOut: out.TimedOut}, nil
 }
 
-func (a *agentClient) Restart(ctx context.Context) error {
-	return a.do(ctx, requestTimeout, http.MethodPost, "/_ws/restart", nil, nil)
-}
-
 // PreviewLink returns the absolute one-time login URL.
 func (a *agentClient) PreviewLink(ctx context.Context) (string, error) {
 	var out struct {

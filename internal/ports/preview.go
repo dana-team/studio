@@ -43,7 +43,6 @@ type WorkspaceAgent interface {
 	GetFile(ctx context.Context, path string) ([]byte, error)
 	ListFiles(ctx context.Context) ([]string, error)
 	Exec(ctx context.Context, command string) (ExecResult, error)
-	Restart(ctx context.Context) error
 	// PreviewLink returns an absolute one-time login URL for the preview.
 	PreviewLink(ctx context.Context) (string, error)
 	// Logs calls onLine for every dev-server log line until ctx ends.

@@ -178,9 +178,6 @@ func TestFiles_RoundTrip(t *testing.T) {
 	if l, err := a.ListFiles(c); err != nil || len(l) != 1 || l[0] != "a b/c.ts" {
 		t.Fatalf("list %v %v", l, err)
 	}
-	if err := a.Restart(c); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // The workspace runs generated code, so studio does not trust the size of

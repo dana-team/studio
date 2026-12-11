@@ -143,8 +143,6 @@ func (a *Agent) Exec(ctx context.Context, cmd string) (ports.ExecResult, error) 
 	return rs[0], nil
 }
 
-func (a *Agent) Restart(ctx context.Context) error { return nil }
-
 func (a *Agent) PreviewLink(ctx context.Context) (string, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()

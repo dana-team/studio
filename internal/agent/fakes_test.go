@@ -115,7 +115,6 @@ func (a *fakeAgent) Exec(ctx context.Context, cmd string) (ports.ExecResult, err
 	}
 	return r, nil
 }
-func (a *fakeAgent) Restart(ctx context.Context) error               { return nil }
 func (a *fakeAgent) PreviewLink(ctx context.Context) (string, error) { return "", nil }
 func (a *fakeAgent) Logs(ctx context.Context, f func(string)) error  { return nil }
 

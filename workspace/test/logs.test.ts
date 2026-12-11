@@ -50,3 +50,25 @@ describe("DevProcess", () => {
     expect(dev.pid).toBeUndefined();
   });
 });
+
+describe("DevProcess after a crash", () => {
+  it("starts the dev server again by itself, until stopped", async () => {
+    dev = new DevProcess([process.execPath, "-e", "console.log('up'); process.exit(1)"], process.cwd(), 500, { firstMs: 10, maxMs: 40 });
+    dev.start();
+    await until(() => dev!.lines.filter((l) => l === "up").length >= 3);
+    await dev.stop();
+    const n = dev.lines.filter((l) => l === "up").length;
+    await new Promise((r) => setTimeout(r, 150));
+    expect(dev.lines.filter((l) => l === "up").length).toBe(n);
+  });
+
+  it("does not restart a process that restart() or stop() ended", async () => {
+    dev = new DevProcess([process.execPath, "-e", "console.log('up'); setInterval(() => {}, 1000)"], process.cwd(), 500, { firstMs: 10, maxMs: 40 });
+    dev.start();
+    await until(() => dev!.lines.includes("up"));
+    await dev.restart();
+    await until(() => dev!.lines.filter((l) => l === "up").length === 2);
+    await new Promise((r) => setTimeout(r, 150));
+    expect(dev.lines.filter((l) => l === "up").length).toBe(2);
+  });
+});
