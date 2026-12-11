@@ -54,6 +54,11 @@ func TestJobsEndpoint(t *testing.T) {
 	if w := postJob(srv, jobs.AccessSync, "jobs-secreT"); w.Code != http.StatusUnauthorized {
 		t.Fatalf("wrong token: %d", w.Code)
 	}
+	for _, tok := range []string{"jobs", "jobs-secret-and-more"} {
+		if w := postJob(srv, jobs.AccessSync, tok); w.Code != http.StatusUnauthorized {
+			t.Fatalf("token %q of another length: %d", tok, w.Code)
+		}
+	}
 	if w := postJob(srv, "nope", "jobs-secret"); w.Code != http.StatusNotFound {
 		t.Fatalf("unknown job: %d", w.Code)
 	}

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"errors"
 	"net/http"
@@ -30,12 +31,15 @@ func RegisterJobs(srv *Server, token string, r JobRunner) {
 	if token == "" {
 		return
 	}
-	want := []byte(token)
+	// Compare digests: ConstantTimeCompare returns early on a length
+	// mismatch, which would tell a caller the token's length.
+	want := sha256.Sum256([]byte(token))
 	var mu sync.Mutex
 	running := map[string]bool{}
 	srv.POST("/internal/jobs/:name", func(c *gin.Context) {
 		got, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
-		if !ok || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
+		gotSum := sha256.Sum256([]byte(got))
+		if !ok || subtle.ConstantTimeCompare(gotSum[:], want[:]) != 1 {
 			abort(c, http.StatusUnauthorized, "UNAUTHORIZED", "a valid jobs token is required")
 			return
 		}
