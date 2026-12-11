@@ -1,6 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createInterface } from "node:readline";
+import { appEnv } from "./exec.js";
 
 /** The app's dev server (npm run dev), with its recent output for the log stream. */
 export class DevProcess {
@@ -31,7 +32,7 @@ export class DevProcess {
     if (this.stopped || this.child) return;
     const [cmd, ...args] = this.argv;
     // Its own process group, so stop() also ends the servers npm starts.
-    const child = spawn(cmd!, args, { cwd: this.cwd, env: process.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd!, args, { cwd: this.cwd, env: appEnv(), detached: true, stdio: ["ignore", "pipe", "pipe"] });
     this.child = child;
     for (const stream of [child.stdout!, child.stderr!]) {
       createInterface({ input: stream, crlfDelay: Infinity }).on("line", (line) => this.push(line));

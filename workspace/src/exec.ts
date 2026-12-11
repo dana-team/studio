@@ -1,5 +1,16 @@
 import { spawn } from "node:child_process";
 
+/**
+ * The environment of the app's processes (commands and the dev server): the
+ * agent's, without WORKSPACE_TOKEN. The token opens /_ws, which the
+ * workspace's public URL reaches, and the app's code is generated: it must
+ * not be able to read the token and print it into a page or a log.
+ */
+export function appEnv(): NodeJS.ProcessEnv {
+  const { WORKSPACE_TOKEN: _token, ...env } = process.env;
+  return env;
+}
+
 export interface ExecResult {
   /** The exit code; -1 when the process was killed (timeout or signal). */
   exitCode: number;
@@ -12,7 +23,7 @@ export interface ExecResult {
 export function runCommand(argv: string[], cwd: string, timeoutMs = 300_000, maxBytes = 64 * 1024): Promise<ExecResult> {
   return new Promise((resolvePromise) => {
     const [cmd, ...args] = argv;
-    const child = spawn(cmd!, args, { cwd, env: process.env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(cmd!, args, { cwd, env: appEnv(), detached: true, stdio: ["ignore", "pipe", "pipe"] });
     let chunks: Buffer[] = [];
     let size = 0;
     const collect = (chunk: Buffer) => {
