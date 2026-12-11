@@ -182,3 +182,30 @@ func TestFiles_RoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// The workspace runs generated code, so studio does not trust the size of
+// what its agent answers: an answer over the cap is an error, not memory.
+func TestAgentAnswers_AreCapped(t *testing.T) {
+	old := maxAnswerBytes
+	maxAnswerBytes = 1024
+	t.Cleanup(func() { maxAnswerBytes = old })
+	a := agentServer(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/_ws/files/big.txt":
+			w.Write([]byte(strings.Repeat("x", 2048)))
+		case "/_ws/files/small.txt":
+			w.Write([]byte(strings.Repeat("x", 1024)))
+		case "/_ws/files":
+			w.Write([]byte(`{"files":["` + strings.Repeat("a", 2048) + `"]}`))
+		}
+	})
+	if _, err := a.GetFile(context.Background(), "big.txt"); err == nil || !strings.Contains(err.Error(), "over") {
+		t.Fatalf("big file: %v", err)
+	}
+	if b, err := a.GetFile(context.Background(), "small.txt"); err != nil || len(b) != 1024 {
+		t.Fatalf("file at the cap: %d %v", len(b), err)
+	}
+	if _, err := a.ListFiles(context.Background()); err == nil {
+		t.Fatal("big listing: no error")
+	}
+}

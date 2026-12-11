@@ -25,6 +25,11 @@ const (
 	execTimeout    = 6 * time.Minute
 )
 
+// maxAnswerBytes caps an agent answer that studio reads whole (a file, a
+// listing, an exec result). The workspace runs generated code, so its
+// answers are not trusted to be small. A var for tests.
+var maxAnswerBytes int64 = 32 << 20
+
 // agentClient calls the workspace agent's /_ws API (plan 2).
 type agentClient struct {
 	base  string
@@ -70,11 +75,18 @@ func (a *agentClient) do(ctx context.Context, timeout time.Duration, method, pat
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil
 	}
-	if b, ok := out.(*[]byte); ok {
-		*b, err = io.ReadAll(resp.Body)
-		return err
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswerBytes+1))
+	if err != nil {
+		return fmt.Errorf("workspace agent: %w", err)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	if int64(len(b)) > maxAnswerBytes {
+		return fmt.Errorf("workspace agent: %s %s: the answer is over %d bytes", method, path, maxAnswerBytes)
+	}
+	if p, ok := out.(*[]byte); ok {
+		*p = b
+		return nil
+	}
+	return json.Unmarshal(b, out)
 }
 
 func (a *agentClient) open(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
