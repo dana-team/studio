@@ -1,0 +1,168 @@
+# CI: Test workflow
+# Runs on code changes. Go lint & test, npm workspaces typecheck & test, Helm
+# chart checks, and a build check of the studio and workspace images.
+name: Test
+
+on:
+  push:
+    branches: ["main", "master"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  pull_request:
+    branches: ["main", "master"]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+  workflow_call:
+    inputs:
+      skip_build_checks:
+        description: "Skip the image build job (release workflow builds for real)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  GOLANGCI_LINT_VERSION: v2.14.0
+  NODE_VERSION: "24"
+  # Never ./...: it would walk node_modules (see the Makefile).
+  GO_PKGS: ./cmd/... ./internal/... ./schema/...
+
+jobs:
+  # ── Go: lint + test ──────────────────────────────────────────────────────────
+  go:
+    name: Go lint & test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: ./.github/actions/setup-go
+        with:
+          cache-key: go-test
+
+      - name: Download dependencies
+        run: go mod download
+
+      - name: Verify go.mod is tidy
+        run: |
+          go mod tidy
+          git diff --exit-code go.mod go.sum
+
+      - name: go vet
+        run: make vet
+
+      - name: gofmt
+        run: make fmt-check
+
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: ${{ env.GOLANGCI_LINT_VERSION }}
+          args: --timeout=5m ${{ env.GO_PKGS }}
+
+      - name: Unit tests (with race detector)
+        run: go test -v -race -coverprofile=coverage.out $GO_PKGS
+
+      - name: Coverage report
+        run: go tool cover -func=coverage.out
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          files: coverage.out
+          fail_ci_if_error: false
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
+
+  # ── npm workspaces: typecheck + test (sdk, workspace, template) ─────────────
+  node:
+    name: npm typecheck & test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Tests
+        run: npm test
+
+  # ── Helm: lint + render checks ──────────────────────────────────────────────
+  helm-lint:
+    name: Helm chart checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.17.0
+
+      # check-helm.sh runs files/jobs.test.mjs with node --test.
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Lint and render the chart
+        run: scripts/check-helm.sh
+
+  # ── Docker: build check (no push) ───────────────────────────────────────────
+  # The studio image's template stage needs @rcs/sdk on an npm registry to
+  # generate the template's lockfile. CI has no such registry, so it skips that
+  # step (PACK_SKIP_LOCK=1), as docs/deployment.md §4.4 describes for local
+  # builds. The release workflow builds the real image.
+  build:
+    name: Build ${{ matrix.name }} image
+    if: ${{ !inputs.skip_build_checks }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: studio
+            image: studio
+            file: Dockerfile
+          - name: workspace
+            image: studio-workspace
+            file: workspace/Dockerfile
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Read the SDK version
+        id: sdk
+        run: echo "version=$(jq -r .version sdk/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build image (no push)
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          push: false
+          build-args: |
+            SDK_VERSION=${{ steps.sdk.outputs.version }}
+            PACK_SKIP_LOCK=1
+          tags: ghcr.io/dana-team/${{ matrix.image }}:ci
+          cache-from: type=gha,scope=${{ matrix.name }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.name }}

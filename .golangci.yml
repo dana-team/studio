@@ -1,0 +1,77 @@
+version: "2"
+run:
+  allow-parallel-runners: true
+linters:
+  default: none
+  enable:
+    - copyloopvar
+    - dupl
+    - dupword
+    - errcheck
+    - errorlint
+    - forcetypeassert
+    - goconst
+    - gocritic
+    - gocyclo
+    - govet
+    - ineffassign
+    - intrange
+    - misspell
+    - nakedret
+    - nestif
+    - noctx
+    - staticcheck
+    - prealloc
+    - revive
+    - testifylint
+    - unconvert
+    - unparam
+    - unused
+    - usetesting
+    - whitespace
+  settings:
+    goconst:
+      # JSON keys, event fields and chat roles: the same word in unrelated
+      # payloads, which a shared constant would wrongly couple.
+      ignore-string-values:
+        - '^items$'
+        - '^reason$'
+        - '^round$'
+        - '^path$'
+        - '^name$'
+        - '^user$'
+    revive:
+      rules:
+        - name: comment-spacings
+  exclusions:
+    generated: lax
+    rules:
+      - linters:
+          - dupl
+        path: internal/*
+      - linters:
+          - noctx
+        path: _test\.go$
+      - linters:
+          - goconst
+        path: _test\.go$
+      - linters:
+          - noctx
+        path: internal/ports/portstest/
+      - linters:
+          - noctx
+        path: internal/cappbackend/backendtest/
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
