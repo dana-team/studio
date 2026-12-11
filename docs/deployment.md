@@ -837,7 +837,12 @@ Steps:
 
 4. Check a run by hand: `fission fn test --name studio-jobs -n rcs-studio` gives 400 (no timer name), and `kubectl -n rcs-studio logs` of the Fission pool shows a `studio job <name>: 200 …` line every few minutes.
 
-A ServiceAccount token works only when capp-backend forwards a Kubernetes token (`openshift` mode). With an LDAP-only capp-backend, set `config.jobs.serviceUser` to the service user and add its password to `studio-secrets` as `STUDIO_SERVICE_PASSWORD`: the chart then makes no ServiceAccount and binds the ClusterRole to that user (as capp-backend names it to Kubernetes: **to verify**).
+A ServiceAccount token works only when capp-backend forwards a Kubernetes token (`openshift` mode), and has two more limits:
+
+- **Impersonation.** In Kubernetes RBAC mode capp-backend checks the token, then sends each request as `Impersonate-User: system:serviceaccount:<namespace>:studio-jobs`. Kubernetes allows that only to a caller with `impersonate` on that ServiceAccount, and capp-backend's impersonator role grants `users` and `groups` only, so every job request would be refused with 403. Set `jobs.rbac.cappBackend.namespace` and `.serviceAccount` to capp-backend's ServiceAccount: the chart then adds Role and RoleBinding `studio-jobs-impersonation` in studio's namespace, letting it impersonate `studio-jobs` and nothing else. In capp-backend's policy mode this is not needed.
+- **One cluster.** The token is issued by studio's cluster. Apps in other clusters that capp-backend manages are reached with the same token, which those clusters do not accept, so jobs there fail. With more than one cluster, use an LDAP service user.
+
+ With an LDAP-only capp-backend, set `config.jobs.serviceUser` to the service user and add its password to `studio-secrets` as `STUDIO_SERVICE_PASSWORD`: the chart then makes no ServiceAccount and binds the ClusterRole to that user (as capp-backend names it to Kubernetes: **to verify**).
 
 **What the credential may do.** The jobs need: get, list and delete on Capps; delete on Secrets; get on ImageBuilds; get on namespaces; get and list on RoleBindings, in every namespace that has apps.
 - The chart grants these with a **ClusterRoleBinding**, so in practice the credential may delete **any Capp and any Secret in every namespace**, studio's own `studio-secrets` included. Treat its token or password as a cluster-wide credential. To narrow it, set `jobs.rbac.create: false` and bind the same ClusterRole with a RoleBinding in each namespace that has apps instead (new namespaces then need one too).

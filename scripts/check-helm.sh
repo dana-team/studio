@@ -55,6 +55,15 @@ grep -A4 -- '- name: STUDIO_SERVICE_TOKEN$' <<<"$jobs" | grep -q 'name: studio-j
 literal=$(grep -A1 'type: literal' <<<"$jobs" | sed -n 's/^ *literal: *//p' | tr -d '"')
 [ "$(base64 -d <<<"$literal")" = "$(cat "$chart/files/jobs.js")" ] || fail "jobs: the Package must carry files/jobs.js"
 grep -q 'STUDIO_SERVICE_PASSWORD' <<<"$jobs" && fail "jobs: STUDIO_SERVICE_PASSWORD without config.jobs.serviceUser"
+# capp-backend impersonates the ServiceAccount's username in Kubernetes RBAC
+# mode, which needs impersonate on that ServiceAccount: granted only when
+# capp-backend's own ServiceAccount is named.
+[ "$(count "$jobs" '^kind: Role$')" = 0 ] || fail "jobs: no impersonation Role unless jobs.rbac.cappBackend is set"
+imp=$(helm template studio "$chart" --namespace rcs-studio "${capp[@]}" --set jobs.enabled=true --set jobs.fission.image=x \
+  --set jobs.rbac.cappBackend.namespace=capp-system --set jobs.rbac.cappBackend.serviceAccount=capp-backend)
+[ "$(count "$imp" '^kind: Role$')" = 1 ] && [ "$(count "$imp" '^kind: RoleBinding$')" = 1 ] || fail "jobs: want the impersonation Role and RoleBinding"
+grep -A12 'name: studio-jobs-impersonation$' <<<"$imp" | grep -q 'resourceNames: \[studio-jobs\]' || fail "jobs: impersonation must be limited to the studio-jobs ServiceAccount"
+grep -A3 -- '- kind: ServiceAccount$' <<<"$imp" | grep -q 'namespace: capp-system' || fail "jobs: the impersonation RoleBinding must name capp-backend's ServiceAccount"
 # An LDAP service user (config.jobs.serviceUser): its password from existingSecret, no ServiceAccount token.
 ldap=$(helm template studio "$chart" --namespace rcs-studio "${capp[@]}" --set jobs.enabled=true --set jobs.fission.image=x --set config.jobs.serviceUser=svc-studio)
 grep -A4 -- '- name: STUDIO_SERVICE_PASSWORD$' <<<"$ldap" | grep -q 'name: studio-secrets' || fail "jobs: serviceUser needs STUDIO_SERVICE_PASSWORD from existingSecret"

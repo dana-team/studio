@@ -71,3 +71,37 @@ subjects:
     namespace: {{ .Release.Namespace }}
   {{- end }}
 {{- end }}
+{{- $cb := .Values.jobs.rbac.cappBackend }}
+{{- if and .Values.jobs.enabled .Values.jobs.rbac.create (not $user) $cb.serviceAccount }}
+---
+# In Kubernetes RBAC mode capp-backend sends the jobs' requests as
+# Impersonate-User: system:serviceaccount:<namespace>:studio-jobs, which
+# Kubernetes allows only to a caller that may impersonate that
+# ServiceAccount. capp-backend's own role covers users and groups only.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: studio-jobs-impersonation
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    resourceNames: [{{ .Values.jobs.serviceAccount.name }}]
+    verbs: [impersonate]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: studio-jobs-impersonation
+  labels:
+    {{- include "studio.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: studio-jobs-impersonation
+subjects:
+  - kind: ServiceAccount
+    name: {{ $cb.serviceAccount }}
+    namespace: {{ required "jobs.rbac.cappBackend.namespace is required with jobs.rbac.cappBackend.serviceAccount" $cb.namespace }}
+{{- end }}

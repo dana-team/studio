@@ -42,7 +42,11 @@ jobs:
   # token) becomes STUDIO_SERVICE_TOKEN. With create: false, create that
   # Secret yourself.
   serviceAccount: { create: true, name: studio-jobs }
-  rbac: { create: true }                   # the ClusterRole of §8.13
+  rbac:
+    create: true                           # the ClusterRole of §8.13
+    # capp-backend's ServiceAccount, in Kubernetes RBAC mode: it impersonates
+    # studio-jobs, which needs a Role here letting it do so (§8.13).
+    cappBackend: { namespace: "", serviceAccount: "" }
 
 # Optional ConfigMap with a CA bundle (key below) for a private GitLab,
 # capp-backend, model endpoint or ingress CA.
