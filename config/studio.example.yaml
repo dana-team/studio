@@ -75,7 +75,7 @@ accessSync:
 credentials:
   driver: shared
   options:
-    registry: { host: registry.example.com, username: studio-robot }
+    registry: { username: studio-robot }   # host defaults to registry.host
     git: { username: studio-clone }
 template:
   driver: ts-react-hono

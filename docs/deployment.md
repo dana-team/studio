@@ -381,7 +381,7 @@ The user who runs the fix needs, in capp-backend: create Secrets and cfunc pools
 
 | Credential | Scopes | Used for | Stored in |
 |---|---|---|---|
-| Registry robot account | push and pull under `rcs-apps/` | ImageBuild push, imageUpdate lookup, pulls | studio env `STUDIO_REGISTRY_PASSWORD`, `credentials.options.registry.{host,username}`; copied into Secret `studio-registry` in each namespace (§6) |
+| Registry robot account | push and pull under `rcs-apps/` | ImageBuild push, imageUpdate lookup, pulls | studio env `STUDIO_REGISTRY_PASSWORD`, `credentials.options.registry.username` (`.host` defaults to `registry.host` and must equal it); copied into Secret `studio-registry` in each namespace (§6) |
 | GitLab token (studio) | `api`, Owner of the `rcs-apps` top-level group: create groups and projects, manage members, push | creating repos, pushing generated code, access sync | studio env `STUDIO_GITLAB_TOKEN` (§8.3) |
 | GitLab clone credential (builds) | `read_repository` on `rcs-apps` | ImageBuild clones the app repo | studio env `STUDIO_GIT_CLONE_TOKEN`, username `credentials.options.git.username`; copied into Secret `studio-git` in each namespace (§6) |
 | GitLab token (cfunc) | read on every `rcs-apps` repo | cfunc clones function code | capp-backend `secret.cfuncGitToken` |
@@ -398,7 +398,7 @@ The user who runs the fix needs, in capp-backend: create Secrets and cfunc pools
 > credentials:
 >   driver: shared
 >   options:
->     registry: { host: registry.example.com, username: studio-robot }   # password: STUDIO_REGISTRY_PASSWORD
+>     registry: { username: studio-robot }   # host: registry.host; password: STUDIO_REGISTRY_PASSWORD
 >     git: { username: studio-clone }                                    # token: STUDIO_GIT_CLONE_TOKEN
 > ```
 >
@@ -672,7 +672,7 @@ config:
   credentials:
     driver: shared
     options:
-      registry: { host: registry.internal, username: studio-robot }
+      registry: { username: studio-robot }   # host: registry.host
       git: { username: studio-clone }
   template:
     driver: ts-react-hono

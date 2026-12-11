@@ -57,3 +57,18 @@ func TestShared_RequiresSettings(t *testing.T) {
 		}
 	}
 }
+
+// The pull secret must be for the registry studio pushes app images to
+// (registry.host); one for another host makes every image pull fail.
+func TestShared_RegistryHostFollowsTheRegistry(t *testing.T) {
+	o, err := withRegistryHost(Options{}, "registry.example.com")
+	if err != nil || o.Registry.Host != "registry.example.com" {
+		t.Fatalf("default: %+v %v", o, err)
+	}
+	if _, err := withRegistryHost(Options{Registry: Registry{Host: "registry.example.com"}}, "registry.example.com"); err != nil {
+		t.Fatalf("same host: %v", err)
+	}
+	if _, err := withRegistryHost(Options{Registry: Registry{Host: "other.example.com"}}, "registry.example.com"); err == nil {
+		t.Fatal("another host: no error")
+	}
+}

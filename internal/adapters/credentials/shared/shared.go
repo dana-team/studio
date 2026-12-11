@@ -23,7 +23,8 @@ const (
 	GitTokenEnv         = "STUDIO_GIT_CLONE_TOKEN"
 )
 
-// Registry is the push/pull account of the image registry.
+// Registry is the push/pull account of the image registry. Host defaults to
+// registry.host and must equal it.
 type Registry struct {
 	Host     string `yaml:"host"`
 	Username string `yaml:"username"`
@@ -53,8 +54,26 @@ func init() {
 		if err := n.Decode(&o); err != nil {
 			return nil, fmt.Errorf("credentials.options: %w", err)
 		}
+		o, err := withRegistryHost(o, d.Config.Registry.Host)
+		if err != nil {
+			return nil, err
+		}
 		return New(o, d.Config.Env(RegistryPasswordEnv), d.Config.Env(GitTokenEnv))
 	})
+}
+
+// withRegistryHost defaults the pull secret's host to registry.host, where
+// app images are pushed, and refuses another: a secret for another host
+// would make every pull of an app image fail.
+func withRegistryHost(o Options, host string) (Options, error) {
+	if o.Registry.Host == "" {
+		o.Registry.Host = host
+		return o, nil
+	}
+	if o.Registry.Host != host {
+		return o, fmt.Errorf("credentials.options.registry.host %q is not registry.host %q; leave it out to use registry.host", o.Registry.Host, host)
+	}
+	return o, nil
 }
 
 // New checks the settings; both secrets are required.
