@@ -2,7 +2,7 @@
 # (Studio's UI is the RCS console's Studio section, in capp-frontend.) Build from the repository root:
 #
 #   docker build -t studio \
-#     --build-arg SDK_VERSION=0.3.0 \
+#     --build-arg SDK_VERSION=0.3.1 \
 #     --build-arg NPM_REGISTRY=https://npm.example.com/ .
 #
 # Packing the template generates its package-lock.json against NPM_REGISTRY,

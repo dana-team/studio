@@ -235,3 +235,92 @@ describe("other modes", () => {
     expect(() => rcsAuth({ manifest: manifestWith("{ enabled: true }"), env: { RCS_AUTH_MODE: "none" } })).toThrow(/RCS_AUTH_MODE/);
   });
 });
+
+// Every app (and every workspace preview) is served under the same apps
+// domain, so another app's page is same-site: SameSite=Lax does not keep the
+// session cookie off its form posts. The middleware refuses a state-changing
+// request that a browser says came from another origin.
+describe("cross-origin requests", () => {
+  const m = manifestWith("{ enabled: true }");
+  function writer(env: NodeJS.ProcessEnv = brokerEnv) {
+    const a = new Hono();
+    a.use("*", rcsAuth({ manifest: m, env, jwks }));
+    a.post("/api/tickets", (c) => c.text("created"));
+    a.get("/api/tickets", (c) => c.text("list"));
+    a.post("/_rcs/data/Ticket", (c) => c.text("data"));
+    return a;
+  }
+  async function post(a: Hono, headers: Record<string, string>, path = "/api/tickets") {
+    return a.request(`https://tickets.apps.example${path}`, {
+      method: "POST",
+      headers: { cookie: `rcs_session=${await token()}`, "content-type": "text/plain", ...headers },
+      body: "{}",
+    });
+  }
+
+  it("refuses a POST another site or origin sent", async () => {
+    for (const site of ["same-site", "cross-site"]) {
+      const res = await post(writer(), { "sec-fetch-site": site, origin: "https://evil.apps.example" });
+      expect(res.status, site).toBe(403);
+    }
+  });
+
+  it("refuses a POST whose Origin is another host when the browser sends no Sec-Fetch-Site", async () => {
+    expect((await post(writer(), { origin: "https://evil.apps.example" })).status).toBe(403);
+    expect((await post(writer(), { origin: "null" })).status).toBe(403);
+  });
+
+  it("lets the app's own requests through", async () => {
+    expect((await post(writer(), { "sec-fetch-site": "same-origin", origin: "https://tickets.apps.example" })).status).toBe(200);
+    expect((await post(writer(), { origin: "https://tickets.apps.example" })).status).toBe(200);
+    // Behind a proxy that rewrites Host, the original host is in X-Forwarded-Host.
+    expect((await post(writer(), { origin: "https://tickets.example.org", "x-forwarded-host": "tickets.example.org" })).status).toBe(200);
+    // A client that is not a browser sends neither header.
+    expect((await post(writer(), {})).status).toBe(200);
+  });
+
+  it("lets a cross-site GET through: reads are not guarded", async () => {
+    const res = await writer().request("https://tickets.apps.example/api/tickets", {
+      headers: { cookie: `rcs_session=${await token()}`, "sec-fetch-site": "cross-site" },
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("guards the preview too, and never the data endpoint or the login callback", async () => {
+    const preview = writer({ RCS_AUTH_MODE: "preview", RCS_PREVIEW_USER: "alice" });
+    expect((await post(preview, { "sec-fetch-site": "same-site" })).status).toBe(403);
+    expect((await post(writer(), { "sec-fetch-site": "cross-site" }, "/_rcs/data/Ticket")).status).toBe(200);
+    // The callback is a form post from the console: its state check guards it.
+    const res = await writer().request("https://tickets.apps.example/_rcs/auth/callback", {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded", "sec-fetch-site": "cross-site" },
+      body: "state=x&token=y",
+    });
+    expect(res.status).toBe(401);
+  });
+});
+
+describe("token checks", () => {
+  it("logs why a token could not be checked when the key set fails, not when the token is bad", async () => {
+    const warnings: unknown[][] = [];
+    const warn = console.warn;
+    console.warn = (...args: unknown[]) => void warnings.push(args);
+    try {
+      const failing = (async () => {
+        throw new Error("connect ECONNREFUSED 10.0.0.1:443");
+      }) as unknown as typeof jwks;
+      const a = new Hono();
+      a.use("*", rcsAuth({ manifest: manifestWith("{ enabled: true }"), env: brokerEnv, jwks: failing }));
+      a.get("/api/me", (c) => c.json(currentUser(c)));
+      expect((await a.request("/api/me", { headers: { cookie: `rcs_session=${await token()}` } })).status).toBe(401);
+      expect(String(warnings[0]?.join(" "))).toMatch(/ECONNREFUSED/);
+
+      warnings.length = 0;
+      const expired = await token({ exp: Math.floor(Date.now() / 1000) - 60 });
+      expect((await app(manifestWith("{ enabled: true }")).request("/api/me", { headers: { cookie: `rcs_session=${expired}` } })).status).toBe(401);
+      expect(warnings).toEqual([]);
+    } finally {
+      console.warn = warn;
+    }
+  });
+});

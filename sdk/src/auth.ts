@@ -12,7 +12,7 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import type { Context, MiddlewareHandler } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
-import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
+import { createRemoteJWKSet, errors, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import { loadManifest, type Manifest } from "./manifest.js";
 
 export interface User {
@@ -79,6 +79,46 @@ function field(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
+const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
+
+/**
+ * Whether a state-changing request came from another origin. All apps and
+ * workspace previews share the apps domain, so another app's page is
+ * same-site and SameSite=Lax does not keep the session cookie off its form
+ * posts. Browsers say where a request came from in Sec-Fetch-Site, and older
+ * ones in Origin; a client that sends neither is not a browser.
+ */
+function crossOrigin(c: Context): boolean {
+  if (SAFE_METHODS.has(c.req.method)) return false;
+  const site = c.req.header("sec-fetch-site");
+  if (site) return site !== "same-origin" && site !== "none";
+  const origin = c.req.header("origin");
+  if (!origin) return false;
+  let host: string;
+  try {
+    host = new URL(origin).host;
+  } catch {
+    return true; // "null": a sandboxed frame or a redirect from elsewhere
+  }
+  const own = [new URL(c.req.url).host, c.req.header("host"), ...(c.req.header("x-forwarded-host") ?? "").split(",")];
+  return !own.some((h) => h !== undefined && h.trim() === host);
+}
+
+const CROSS_ORIGIN = { error: "cross-origin request refused" };
+
+/** A token that is wrong, as opposed to one that could not be checked. */
+function badToken(err: unknown): boolean {
+  return (
+    err instanceof errors.JWTExpired ||
+    err instanceof errors.JWTClaimValidationFailed ||
+    err instanceof errors.JWTInvalid ||
+    err instanceof errors.JWSInvalid ||
+    err instanceof errors.JWSSignatureVerificationFailed ||
+    err instanceof errors.JOSEAlgNotAllowed ||
+    err instanceof errors.JOSENotSupported
+  );
+}
+
 function allowed(user: User, auth: Manifest["spec"]["auth"]): boolean {
   const users = auth.allowedUsers ?? [];
   const groups = auth.allowedGroups ?? [];
@@ -93,7 +133,10 @@ function userOf(payload: JWTPayload): User | undefined {
   return { username: payload.sub, groups: (groups as string[] | undefined) ?? [] };
 }
 
-/** Hono middleware that logs users in to a generated app. Never guards /_rcs/data. */
+/**
+ * Hono middleware that logs users in to a generated app. It also refuses a
+ * state-changing request from another origin (403). Never guards /_rcs/data.
+ */
 export function rcsAuth(opts: RcsAuthOptions = {}): MiddlewareHandler {
   const env = opts.env ?? process.env;
   const manifest = opts.manifest ?? loadManifest(env.RCS_MANIFEST_PATH);
@@ -108,7 +151,10 @@ export function rcsAuth(opts: RcsAuthOptions = {}): MiddlewareHandler {
       groups: env.RCS_PREVIEW_GROUPS ? env.RCS_PREVIEW_GROUPS.split(",").filter(Boolean) : [],
     };
     return async (c, next) => {
-      if (!skip(c)) c.set(USER_KEY as never, user as never);
+      if (!skip(c)) {
+        if (crossOrigin(c)) return c.json(CROSS_ORIGIN, 403);
+        c.set(USER_KEY as never, user as never);
+      }
       await next();
     };
   }
@@ -135,7 +181,11 @@ export function rcsAuth(opts: RcsAuthOptions = {}): MiddlewareHandler {
       const { payload } = await jwtVerify(token, keys, { issuer, audience: appId, algorithms: ["EdDSA"], requiredClaims: ["exp", "sub"] });
       const user = userOf(payload);
       return user && payload.exp ? { user, exp: payload.exp, nonce: payload["nonce"] } : undefined;
-    } catch {
+    } catch (err) {
+      // A bad token only means a new login. Anything else (the key set
+      // cannot be fetched, no key matches) would log every user out with no
+      // trace, so say why.
+      if (!badToken(err)) console.warn("@rcs/sdk/auth: could not check a login token:", err instanceof Error ? err.message : err);
       return undefined;
     }
   }
@@ -173,6 +223,7 @@ export function rcsAuth(opts: RcsAuthOptions = {}): MiddlewareHandler {
   return async (c, next) => {
     if (skip(c)) return next();
     if (c.req.path === CALLBACK_PATH) return callback(c);
+    if (crossOrigin(c)) return c.json(CROSS_ORIGIN, 403);
 
     const verified = await verify(getCookie(c, SESSION_COOKIE));
     if (!verified) {

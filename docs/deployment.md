@@ -134,7 +134,7 @@ All commands run from the studio repository root.
 npm ci                     # verified
 npm test                   # verified: builds the SDK, then 100 SDK + 30 workspace + 15 template tests pass (studio's UI tests live in capp-frontend)
 npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
-npm pack -w sdk            # rcs-sdk-0.3.0.tgz (dist + package.json)
+npm pack -w sdk            # rcs-sdk-0.3.1.tgz (dist + package.json)
 npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)
 ```
 
@@ -143,7 +143,7 @@ The package is published as `@rcs/sdk`. The repository's `schema/rcs-app.schema.
 **Version rule:** the template's `package.json` says `"@rcs/sdk": "*"`. The studio image build packs the template once (the root `Dockerfile`, §4.4, runs it):
 
 ```bash
-node scripts/pack-template.mjs --sdk-version 0.3.0 --registry "$NPM_REGISTRY" \
+node scripts/pack-template.mjs --sdk-version 0.3.1 --registry "$NPM_REGISTRY" \
   --out /opt/studio/templates/ts-react-hono
 ```
 
@@ -204,7 +204,7 @@ These are built in the cluster by an `ImageBuild` from each app repo's `Dockerfi
 
 ```bash
 docker build \
-  --build-arg SDK_VERSION=0.3.0 \
+  --build-arg SDK_VERSION=0.3.1 \
   --build-arg NPM_REGISTRY=https://npm.internal/ \
   --build-arg GO_IMAGE=registry.internal/library/golang:1.27-alpine \
   --build-arg NODE_IMAGE=registry.internal/library/node:24-alpine \
@@ -450,7 +450,9 @@ Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `
 | `rcs_login_state` | 32 random bytes (base64url), set before the redirect to login | `HttpOnly; Secure; SameSite=None; Path=/_rcs/auth/callback; Max-Age=600` (in `NODE_ENV=development`: `SameSite=Lax`, not `Secure`). Cleared by the callback. |
 | `rcs_session` | the broker's token for this app | `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age` = the token's remaining lifetime (`sessionTTL`, §8.12; capped at 400 days) |
 
-The broker page returns the token by an auto-submitted form: `POST /_rcs/auth/callback` with `token`, `state` and `return`. The callback accepts it only when the state cookie is present, equals the form's `state`, and equals the token's `nonce` claim; otherwise it answers 401. On success it answers `303` to `return` (a same-site path, else `/`). `GET` on the callback answers 405, so a token never travels in a URL. An API call without a session gets 401 (no redirect): the template's `api()` helper (`web/src/api.ts`) reloads the page once, which goes through login. On the workspace: `/_ws/*` (agent API) and `/_rcs/preview-login`.
+The broker page returns the token by an auto-submitted form: `POST /_rcs/auth/callback` with `token`, `state` and `return`. The callback accepts it only when the state cookie is present, equals the form's `state`, and equals the token's `nonce` claim; otherwise it answers 401. On success it answers `303` to `return` (a same-site path, else `/`). `GET` on the callback answers 405, so a token never travels in a URL. An API call without a session gets 401 (no redirect): the template's `api()` helper (`web/src/api.ts`) reloads the page once, which goes through login. If a token cannot be checked at all (the JWKS cannot be fetched, no key matches), the app logs `@rcs/sdk/auth: could not check a login token: …`; an expired or invalid token is not logged.
+
+**Cross-origin requests (SDK 0.3.1 and later).** Every app and every workspace preview is served under the same apps domain, so another app's page is *same-site*: `SameSite=Lax` does not keep `rcs_session` off its form posts. With auth enabled (broker or preview mode), the middleware therefore answers `403 {"error":"cross-origin request refused"}` to a `POST`, `PUT`, `PATCH` or `DELETE` whose `Sec-Fetch-Site` is not `same-origin` or `none`, or, from a browser that sends no `Sec-Fetch-Site`, whose `Origin` is not the request's host (`Host` or `X-Forwarded-Host`). A client that sends neither header (not a browser) is let through. `/_rcs/data` and the callback are exempt. An app built with SDK 0.3.0 gets this check when it is upgraded to 0.3.1 (`npm install @rcs/sdk@0.3.1` in the app, then publish). On the workspace: `/_ws/*` (agent API) and `/_rcs/preview-login`.
 
 ### 8.2 Store (`store`, driver `sqlite`)
 
