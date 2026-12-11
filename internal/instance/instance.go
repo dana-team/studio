@@ -1,8 +1,9 @@
 // Package instance keeps one studio process in charge of the Store. Studio
 // runs one replica (spec D12), but a Knative upgrade starts the new revision
 // before the old one stops: the newest process claims the Store, the older
-// one notices and shuts down, and the newer one holds back rounds until the
-// older one has had time to stop its own.
+// one notices and goes on standby (it serves nothing until Knative stops
+// it), and the newer one holds back rounds until the older one has had time
+// to stop its own.
 package instance
 
 import (

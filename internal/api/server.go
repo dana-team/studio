@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -46,6 +47,18 @@ type Server struct {
 	s         *server
 	streams   chan struct{}
 	closeOnce sync.Once
+	standby   *atomic.Bool
+}
+
+// Standby makes this process answer 503 STANDBY to everything but
+// /healthz, and closes the event streams. A process that lost the store to
+// a newer one (a Knative upgrade) goes on standby instead of exiting: an
+// exit restarts the container, and the restarted process would claim the
+// store back. Knative stops the old pod once the new revision has the
+// traffic.
+func (srv *Server) Standby() {
+	srv.standby.Store(true)
+	srv.CloseStreams()
 }
 
 // CloseStreams ends every event stream (clients reconnect with
@@ -64,8 +77,13 @@ func NewServer(d Deps) *Server {
 	}
 	s := &server{d: d, identities: newCache[ports.Caller](identityTTL), namespaces: newCache[struct{}](namespaceTTL),
 		editors: newCache[struct{}](namespaceTTL)}
+	standby := new(atomic.Bool)
 	e := gin.New()
-	e.Use(gin.Recovery(), cors(d.Config.ConsoleOrigins()), s.logErrors())
+	e.Use(gin.Recovery(), cors(d.Config.ConsoleOrigins()), s.logErrors(), func(c *gin.Context) {
+		if standby.Load() && c.Request.URL.Path != "/healthz" {
+			abort(c, http.StatusServiceUnavailable, "STANDBY", "studio is restarting; try again in a moment")
+		}
+	})
 	// Studio serves no UI (the RCS console does): every other path is a 404.
 	e.NoRoute(apiNotFound)
 	e.GET("/healthz", func(c *gin.Context) { c.String(http.StatusOK, "ok") })
@@ -106,7 +124,7 @@ func NewServer(d Deps) *Server {
 	})
 	ns := cluster.Group("/namespaces/:namespace", s.namespaceAccess())
 
-	return &Server{Engine: e, API: v1, Namespace: ns, s: s, streams: make(chan struct{})}
+	return &Server{Engine: e, API: v1, Namespace: ns, s: s, streams: make(chan struct{}), standby: standby}
 }
 
 func (s *server) logErrors() gin.HandlerFunc {

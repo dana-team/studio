@@ -133,9 +133,13 @@ func run(path string, log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Losing the store puts this process on standby until Knative stops it.
+	// It does not exit: the container would restart and claim the store
+	// back from the newer process, and the two would take turns.
 	go inst.Watch(ctx, 5*time.Second, func() {
-		log.Warn("a newer studio process claimed the store; shutting down")
-		stop()
+		log.Warn("a newer studio process claimed the store; on standby until stopped")
+		srv.Standby()
+		sessions.Close()
 	})
 	errc := make(chan error, 1)
 	go func() { errc <- httpSrv.ListenAndServe() }()
