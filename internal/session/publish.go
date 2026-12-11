@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"time"
 
+	"github.com/dana-team/studio/internal/cappbackend"
 	"github.com/dana-team/studio/internal/manifest"
 	"github.com/dana-team/studio/internal/ports"
 	"github.com/dana-team/studio/internal/prereq"
@@ -145,6 +147,21 @@ func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind strin
 	return p, s.d.Store.CreatePublish(ctx, p)
 }
 
+// visibleAfter: an object a publish created is readable by then. Before,
+// capp-backend may not see it yet, so a missing one is no verdict.
+const visibleAfter = 2 * time.Minute
+
+// deletedUnder reports an object the publish created (its ImageBuild or
+// Capp) that is not found, well after the publish started.
+func (s *Service) deletedUnder(p ports.Publish, err error) bool {
+	return (errors.Is(err, ports.ErrNotFound) || cappbackend.IsNotFound(err)) && s.d.Now().Sub(p.StartedAt) > visibleAfter
+}
+
+func (s *Service) failPublish(ctx context.Context, p ports.Publish, msg string) (ports.Publish, error) {
+	p.Phase, p.Message, p.UpdatedAt = ports.PublishFailed, msg, s.d.Now().UTC()
+	return p, s.d.Store.UpdatePublish(ctx, p)
+}
+
 // deployErr turns the deploy ports' refusals into user errors.
 func deployErr(err error) error {
 	switch {
@@ -241,6 +258,9 @@ func (s *Service) PublishStatus(ctx context.Context, c ports.Caller, appID, id s
 	next := p
 	bs, err := s.d.Builder.Status(ctx, c, app.Ref())
 	if err != nil {
+		if s.deletedUnder(p, err) {
+			return s.failPublish(ctx, p, "the image build was deleted; publish again")
+		}
 		return ports.Publish{}, err
 	}
 	current := bs.Observed && bs.Revision == p.CommitSHA
@@ -254,6 +274,9 @@ func (s *Service) PublishStatus(ctx context.Context, c ports.Caller, appID, id s
 	default:
 		rs, err := s.d.Runtime.Status(ctx, c, app.Ref())
 		if err != nil {
+			if s.deletedUnder(p, err) {
+				return s.failPublish(ctx, p, "the app's Capp was deleted; publish again")
+			}
 			return ports.Publish{}, err
 		}
 		want := digestOf(bs.LatestImage)

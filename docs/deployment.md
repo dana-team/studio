@@ -901,6 +901,7 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | publish answers 409 `UNRESOLVED_CONFLICTS` | a merge from `main` left conflict markers that no round resolved | open a session and ask the agent to resolve the listed files |
 | create or publish answers 409 `NAME_TAKEN` | a Capp, ImageBuild or function of that name exists that studio did not create | choose another app (or function) name, or remove the old workload |
 | create, session or publish answers 403 `EDIT_FORBIDDEN` | the user can read the namespace but not change it | ask a namespace admin for edit rights |
+| publish `failed`: "the image build was deleted" or "the app's Capp was deleted" | the ImageBuild or Capp was deleted while the publish was building or deploying (checked from 2 minutes after it started) | publish again; it recreates both |
 | publish stays `building` | the ImageBuild has not observed this revision yet, or the BuildRun is queued | `kubectl get imagebuild <app> -o yaml` (`revision`, conditions) |
 | studio pod fails to start with `template … is not packed` | the image was built with `PACK_SKIP_LOCK=1`, or the template folder was replaced | rebuild the image with the SDK on the mirror (§4.4) |
 | studio pod fails with a `store:` or `database is locked` error | the NFS export is not writable by UID 65532, or `journalMode` is `wal` | fix the export permissions; the chart forces `delete` |

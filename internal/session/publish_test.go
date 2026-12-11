@@ -216,6 +216,32 @@ func TestPublish_InvalidAppIs422(t *testing.T) {
 	}
 }
 
+// An ImageBuild or Capp deleted under a publish fails it, instead of an
+// error on every status read (and every publish-tracking run) forever. Just
+// after the publish, a missing object may not be visible yet: no verdict.
+func TestPublishStatus_DeletedObjectFailsThePublish(t *testing.T) {
+	for _, gone := range []string{"build", "capp"} {
+		e := newEnv(t)
+		a := e.app(t, "shop")
+		p, err := e.svc.Publish(ctx, alice, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.builder.Statuses, e.runtime.Statuses = nil, nil
+		if gone == "capp" {
+			e.builder.Statuses = []ports.BuildStatus{{Phase: ports.BuildSucceeded, Revision: p.CommitSHA, Observed: true, LatestImage: "x@sha256:a"}}
+		}
+		if _, err := e.svc.PublishStatus(ctx, alice, a.ID, p.ID); err == nil {
+			t.Fatalf("%s: a fresh publish failed at once", gone)
+		}
+		e.advance(3 * time.Minute)
+		got, err := e.svc.PublishStatus(ctx, alice, a.ID, p.ID)
+		if err != nil || got.Phase != ports.PublishFailed || !strings.Contains(got.Message, "deleted") {
+			t.Fatalf("%s: %+v %v", gone, got, err)
+		}
+	}
+}
+
 func TestPublishStatus_Phases(t *testing.T) {
 	e := newEnv(t)
 	a := e.app(t, "shop")
