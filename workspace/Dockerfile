@@ -1,19 +1,22 @@
 # RCS Studio workspace image: the workspace agent plus the template's
 # dependencies, pre-installed, so a preview starts without network access.
 # Build from the repository root:
-#   docker build -f workspace/Dockerfile -t studio-workspace .
-# In an air-gapped cluster, set BASE_IMAGE to the mirrored Node 24 image and
-# NPM_REGISTRY to the internal npm mirror.
-ARG BASE_IMAGE=node:24-alpine
+#   docker build -f workspace/Dockerfile -t studio-workspace \
+#     --build-arg BASE_IMAGE=registry.internal/library/node:24-alpine \
+#     --build-arg NPM_REGISTRY=https://npm.internal/ .
+# Both are required and have no public default (docs/deployment.md §3): the
+# Node 24 image and the npm registry, normally your mirrors.
+ARG BASE_IMAGE
 
 FROM ${BASE_IMAGE} AS build
 ARG NPM_REGISTRY
+RUN test -n "$NPM_REGISTRY" || { echo "build arg NPM_REGISTRY is required (the npm mirror)" >&2; exit 1; }
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.base.json .npmrc ./
 COPY sdk/package.json sdk/
 COPY workspace/package.json workspace/
 COPY templates/ts-react-hono/package.json templates/ts-react-hono/
-RUN if [ -n "$NPM_REGISTRY" ]; then npm config set registry "$NPM_REGISTRY"; fi && npm ci
+RUN npm config set registry "$NPM_REGISTRY" && npm ci
 COPY schema schema
 COPY sdk sdk
 COPY workspace workspace

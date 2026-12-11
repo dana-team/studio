@@ -36,4 +36,8 @@ coding agent follows them strictly.
    - development: `vite`, `@vitejs/plugin-react`, `esbuild`, `tsx`,
      `concurrently`, `typescript`, `vitest`, `@types/node`, `@types/react`,
      `@types/react-dom`.
-8. Before finishing: `npm run typecheck`, `npm test` and `npm run build` pass.
+8. The app runs where there is no internet access. Never load scripts,
+   styles, fonts or images from another site (no CDN, no web fonts): put
+   assets under `web/` and use system fonts. Never call a service outside
+   the cluster, from the server or the browser.
+9. Before finishing: `npm run typecheck`, `npm test` and `npm run build` pass.

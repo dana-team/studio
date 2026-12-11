@@ -61,7 +61,7 @@ func TestSkeleton_RendersNameRegistryAndImage(t *testing.T) {
 		t.Fatal("rcs-app.yaml lost its comments")
 	}
 	df := string(files["Dockerfile"])
-	if !strings.Contains(df, "\nARG BASE_IMAGE=registry.example.com/mirror/node:24-alpine\n") || !strings.Contains(df, "\nARG NPM_REGISTRY=https://npm.example.com/\n") || strings.Contains(df, "node:24-alpine\n\nFROM ${BASE_IMAGE} AS build\nARG NPM_REGISTRY\n") {
+	if !strings.Contains(df, "\nARG BASE_IMAGE=registry.example.com/mirror/node:24-alpine\n") || !strings.Contains(df, "\nARG NPM_REGISTRY=https://npm.example.com/\n") || strings.Contains(df, "\nARG BASE_IMAGE\n") || strings.Contains(df, "\nARG NPM_REGISTRY\n") {
 		t.Fatalf("Dockerfile:\n%s", df)
 	}
 	if string(files[".npmrc"]) != "registry=https://npm.example.com/\n" {
@@ -89,7 +89,7 @@ func TestSkeleton_UnpackedDirRefused(t *testing.T) {
 }
 
 func TestSkeleton_DockerfileWithoutArgLineRefused(t *testing.T) {
-	for _, line := range []string{"ARG BASE_IMAGE=node:24-alpine\n", "ARG NPM_REGISTRY\n"} {
+	for _, line := range []string{"ARG BASE_IMAGE\n", "ARG NPM_REGISTRY\n"} {
 		dir := skeletonDir(t)
 		df, _ := os.ReadFile(filepath.Join(dir, "Dockerfile"))
 		write(t, dir, "Dockerfile", strings.Replace(string(df), line, "", 1))

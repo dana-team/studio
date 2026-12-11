@@ -1,5 +1,5 @@
 # Declares this app to RCS Studio: its entities, functions and who may use it.
-# Schema: https://github.com/dana-team/studio/blob/main/schema/rcs-app.schema.json
+# Schema: schema/rcs-app.schema.json
 apiVersion: studio.rcs.dana.io/v1alpha1
 kind: App
 metadata:

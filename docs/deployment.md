@@ -21,7 +21,7 @@ Each command below is marked **verified** (run while writing this guide, with th
                       ▼                       ▼                         ▼
  ┌──────────────── studio namespace ───┐ ┌── user's namespace (quota) ──────────────────────┐
  │ studio API (Go)    plan 3           │ │ workspace Capp (one per editing session)          │
- │ studio web + login broker  plan 4   │ │   workspace agent :8080 ─► Vite :5173 ─► API :3001│
+ │ login broker (JWKS)        plan 4   │ │   workspace agent :8080 ─► Vite :5173 ─► API :3001│
  │ background functions (cfunc) plan 4 │ │ app main Capp (Hono + React, SQLite on NFS)       │
  └──────┬──────────────┬───────────────┘ │ app functions (cfunc / Fission) ─► main Capp data │
         │              │                 │ ImageBuild (image-builder-operator)               │
@@ -39,7 +39,7 @@ Each command below is marked **verified** (run while writing this guide, with th
 | Workspace (live preview) | Capp, one per editing session, `minScale: 1` | the user's namespace | `workspace/Dockerfile` (this guide, §4.2) |
 | Generated app | Capp with `imageUpdate` | the user's namespace | the app repo's `Dockerfile`, built by an `ImageBuild` |
 | App functions | cfunc functions (Fission) | the user's namespace | `functions/<name>/dist/index.js` in the app repo |
-| Background jobs | cfunc functions with cron triggers | studio's namespace | plan 4 |
+| Background jobs | cfunc functions with cron triggers | studio's namespace | the Helm chart's `files/jobs.js` (§8.13) |
 
 Studio itself never talks to the Kubernetes API directly: every cluster operation goes through **capp-backend**, as the signed-in user. Generated apps go into **existing namespaces**, so they count against those namespaces' quotas.
 
@@ -67,28 +67,32 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 
 **Two runtime constraints from the app side:**
 
-- **Node 24** is the runtime for generated apps and for the workspace (`node:24-alpine` by default). The SDK uses `node:sqlite`, which needs no native addon.
+- **Node 24** is the runtime for generated apps and for the workspace (your mirrored Node 24 image, §3.1). The SDK uses `node:sqlite`, which needs no native addon.
 - **The cfunc Node flavor must run Node ≥ 20.** Function bundles are built for Node 20 and reach the app's data over HTTP with the global `fetch`. They never load `node:sqlite`, which only the main Capp uses.
 
 ---
 
-## 3. Air-gap mirroring checklist
+## 3. Air-gapped installation
+
+Studio, the images it builds and the apps it generates run with **no internet access**. Nothing in studio's code, Dockerfiles, Helm chart or generated apps has a public default: every image, package source and endpoint is a setting that you point at a mirror or an internal service, and a build or a start without it fails with a message naming the setting. This section lists everything to mirror (§3.1 to §3.4), every setting that names a mirror or a service (§3.5), the network paths that remain (§3.6) and what the other RCS components need (§3.7).
 
 ### 3.1 Container images
 
-| Image | Used by | How to find the exact reference |
+Mirror these into your registry. "Setting" is where you give the mirrored reference; none has a default.
+
+| Image | Used by | Setting |
 |---|---|---|
-| `node:24-alpine` (or your hardened Node 24 base) | template `Dockerfile` (`BASE_IMAGE`), workspace image (`BASE_IMAGE`) | both Dockerfiles take it as `--build-arg BASE_IMAGE=…` |
-| the workspace image | workspace Capps | built by you (§4.2) |
-| Fission Node environment image (Fission v2 interface, Node ≥ 20) | the cfunc `node` flavor | capp-backend `resources.cfunc.flavors.node.image`; no build image is needed (§5.2) |
-| Tekton, Shipwright, cert-manager release images | image-builder-operator | the `image:` fields of their release manifests for the versions in §2 |
-| image-builder-operator and its Helm chart | builds | `oci://ghcr.io/dana-team/helm-charts/image-builder-operator` |
-| buildah, as referenced by the `buildah-strategy-managed-push` ClusterBuildStrategy | builds | `kubectl get clusterbuildstrategy buildah-strategy-managed-push -o yaml` and look for `image:` |
+| Node 24 (`node:24-alpine`, or your hardened Node 24 base; it must trust your internal CA, §3.6) | template `Dockerfile`, workspace image, studio image's `template` stage | `template.options.baseImage` (§8.4; written into each new app's `Dockerfile`), workspace `--build-arg BASE_IMAGE`, studio `--build-arg NODE_IMAGE` |
+| Go 1.27.1 or later (`golang:1.27-alpine`) | studio image `build` stage | `--build-arg GO_IMAGE` (§4.4) |
+| a static base with CA certificates and a non-root user (`gcr.io/distroless/static:nonroot`) | studio image runtime | `--build-arg RUNTIME_IMAGE` (§4.4) |
+| the studio image | the studio Capp | Helm `image.repository` (§8.10) |
+| the workspace image | workspace Capps | `preview.options.image` (§8.6) |
+| Fission Node environment image (Fission v2 interface, Node ≥ 20) | the cfunc `node` flavor (app functions) and studio's jobs function | capp-backend `resources.cfunc.registryPrefix` and `flavors.node.image` (§5.2); Helm `jobs.fission.image` (§8.13) |
+| buildah, as referenced by the `buildah-strategy-managed-push` ClusterBuildStrategy | app image builds | `kubectl get clusterbuildstrategy buildah-strategy-managed-push -o yaml`, `image:` fields; edit the strategy to the mirror |
+| Tekton, Shipwright and cert-manager release images | image-builder-operator | the `image:` fields of their release manifests for the versions in §2; rewrite them to the mirror, or use a registry mirror in the container runtime |
+| image-builder-operator and its Helm chart | builds | chart `oci://ghcr.io/dana-team/helm-charts/image-builder-operator`: on a connected machine `helm pull` it, then `helm push` it to your OCI registry and set its image values to the mirror |
+| capp-backend, the RCS console (capp-frontend), container-app-operator | the platform | their charts' `image.repository` (§3.7) |
 | Buildpacks images (`buildpacks-v3` strategy) | **not needed**: every generated app has a `Dockerfile` (`buildFile: Present`) | — |
-| `golang:1.27-alpine` | studio image build stage (`GO_IMAGE`) | §4.4 |
-| `gcr.io/distroless/static:nonroot` (or any static base with CA certificates and a non-root user) | studio image runtime (`RUNTIME_IMAGE`) | §4.4 |
-| the studio API image | studio | built by you (§4.4) |
-| the studio web image | studio | plan 4 |
 
 ### 3.2 npm packages
 
@@ -115,12 +119,62 @@ npm's `allowScripts` blocks esbuild's `postinstall` script. That is harmless: th
 
 ### 3.4 Go modules
 
-The studio image compiles studio from source, so its build needs the Go modules in `go.sum`. Either:
+The studio image compiles studio from source, so its build needs the Go modules in `go.sum`. Run a Go module proxy mirror (Athens, Artifactory or Nexus Go proxy) and pass `--build-arg GOPROXY=https://goproxy.internal` (required; list what to mirror with `go list -m all` on a connected machine). The Dockerfile sets:
 
-- run a Go module proxy mirror (Athens, Artifactory or Nexus Go proxy) and pass `--build-arg GOPROXY=https://goproxy.internal` to the image build; list what to mirror with `go list -m all` on a connected machine; or
-- vendor on a connected machine (`go mod vendor`) and build with `GOFLAGS=-mod=vendor` (the Dockerfile copies `cmd`, `internal` and `schema`; add `vendor` to it).
+- `GOTOOLCHAIN=local`: the build uses the Go of `GO_IMAGE` and never downloads a toolchain. `go.mod` asks for Go 1.27.1, so an older `GO_IMAGE` fails with a version error instead of fetching one.
+- `GOSUMDB=off`: modules are checked against the hashes in the repository's `go.sum`, which lists every module, and `sum.golang.org` is never asked.
+
+To build without a module proxy, vendor on a connected machine (`go mod vendor`), add `COPY vendor vendor` to the `build` stage, drop its `go mod download` step and pass any `GOPROXY` (for example `off`).
 
 No Go module is downloaded at runtime.
+
+### 3.5 Settings that name a mirror or a service
+
+| Setting | Names | Where |
+|---|---|---|
+| studio image build args `GO_IMAGE`, `NODE_IMAGE`, `RUNTIME_IMAGE`, `GOPROXY`, `NPM_REGISTRY` | the images of §3.1, the Go module mirror, the npm mirror (the template's lockfile is generated against it) | §4.4 |
+| workspace image build args `BASE_IMAGE`, `NPM_REGISTRY` | the Node 24 image, the npm mirror | §4.2 |
+| `template.options.baseImage`, `template.options.npmRegistry` | the Node 24 image and npm mirror of every new app: written into its `Dockerfile` (`ARG` defaults) and `.npmrc` | §8.4 |
+| `preview.options.image` | the workspace image | §8.6 |
+| `registry.host` | the registry app images are pushed to and pulled from | §8.9 |
+| `cappBackend.url` | capp-backend | §5.2 |
+| `git.options.url` | GitLab | §8.3 |
+| `model.options.baseURL` | the OpenAI-compatible model endpoint (in the cluster or on your network) | §8.5 |
+| `console.url`, `publicURL` | the console and studio's own URL (app login) | §8.11, §8.12 |
+| Helm `image.repository`, `jobs.fission.image`, `trustedCA` | the studio image, the jobs function's environment image, your internal CA | §8.10, §8.13 |
+| `@rcs/sdk` on the npm mirror | the SDK every app installs | §4.1 |
+
+The schema reference at the top of each app's `rcs-app.yaml` points into the app's own `node_modules/@rcs/sdk`, so editors validate it offline. The schema's `$id` (`https://github.com/dana-team/studio/...`) is an identifier only: studio and the SDK compile the schema from the file and fetch nothing.
+
+### 3.6 What still crosses the network
+
+Only these connections exist, all inside your network:
+
+| From | To | For |
+|---|---|---|
+| studio | capp-backend, GitLab (HTTPS), the model endpoint | everything studio does (it never calls the Kubernetes API) |
+| workspace pods | the npm mirror | `npm install` after the agent adds a dependency (§4.2) |
+| image builds (buildah) | GitLab, the registry, the npm mirror | cloning the app, pulling `BASE_IMAGE`, `npm ci`, pushing the image |
+| container-app-operator | the registry | `imageUpdate` polling (§5.1) |
+| app functions (Fission) | the app's Capp (`RCS_DATA_URL`, cluster-local) | data |
+| browsers | the console, studio, apps and workspaces | the UI, app login, previews |
+
+Every one of these can use a private CA: give studio the CA with Helm `trustedCA` (§8.10); bake it into the mirrored Node 24 image so that `npm ci` in builds and `npm install` in workspaces trust the npm mirror; configure buildah's strategy and the container runtime to trust the registry.
+
+Generated code follows the same rule: the template's `AGENTS.md` tells the coding agent that apps load no scripts, styles, fonts or images from another site and call no service outside the cluster.
+
+### 3.7 Other RCS components
+
+Studio depends on capp-backend, the RCS console (capp-frontend) and container-app-operator. Their own internet dependencies are not changed by this repository; check them when you mirror the platform:
+
+| Component | Default that reaches the internet | Set it to your mirror |
+|---|---|---|
+| capp-backend chart | `image.repository: ghcr.io/dana-team/capp-backend` | `image.repository` |
+| capp-backend chart values | `resources.cfunc.registryPrefix: ghcr.io/fission` (the Fission environment images) | `resources.cfunc.registryPrefix` |
+| capp-backend images | `deploy/Dockerfile` and `deploy/Dockerfile.capp-mcp` use `golang:1.27` and `gcr.io/distroless/static:nonroot` with no build args; `deploy/Dockerfile.cappctl` downloads kubectl and helm from `dl.k8s.io` and `get.helm.sh` | build on a connected machine, or change the Dockerfiles to take mirror build args |
+| capp-backend `/docs` | the embedded Scalar bundle loads fonts from `fonts.scalar.com` and, with no `proxyUrl` set, sends "Send request" calls (with their `Authorization` header) through `proxy.scalar.com` | capp-backend change: `withDefaultFonts: false` and `proxyUrl: ""` in the page's Scalar configuration |
+| RCS console chart and image | `image.repository: ghcr.io/dana-team/capp-frontend`; the `Dockerfile` uses `node:20-alpine` and `caddy:2-alpine` with no build args, and runs `npm ci` against the public registry | `image.repository`; build the image with an npm mirror |
+| container-app-operator chart and image | `ghcr.io/dana-team/container-app-operator`; the `Dockerfile` uses `golang:1.27` and `gcr.io/distroless/static:nonroot` | the chart's image values |
 
 ---
 
@@ -159,7 +213,7 @@ docker build -f workspace/Dockerfile \
 docker push registry.internal/rcs-studio/workspace:<version>
 ```
 
-Verified with the default `BASE_IMAGE` and no `NPM_REGISTRY`, using Docker 29.9.3 (image size 415 MB). The push is not verified.
+Both build args are required. Verified with Docker 29.9.3 (image size 415 MB) when `BASE_IMAGE` still defaulted to `node:24-alpine` and `NPM_REGISTRY` was optional; the build since requiring them is not verified. The push is not verified.
 
 The image contains:
 
@@ -173,7 +227,7 @@ It runs as user `node` and listens on `PORT` (8080).
 
 | Workspace env | Default | Meaning |
 |---|---|---|
-| `WORKSPACE_TOKEN` | required | Bearer token for the agent API `/_ws/*`. Studio generates one per session; the agent refuses to start without it. |
+| `WORKSPACE_TOKEN` | required | Bearer token for the agent API `/_ws/*`. Studio generates one per session; the agent refuses to start without it. The agent removes it from the environment of the app's processes (the dev server and the allow-listed commands). They run as the same user, so this keeps it out of generated code's reach only by default, not against code that reads `/proc/1/environ`. |
 | `PORT` | `8080` | listen port |
 | `PROJECT_DIR` | `/workspace/app` | where the app tree lives |
 | `PREVIEW_COOKIE_SECURE` | `true` | `rcs_preview` cookie is `SameSite=None; Secure; Partitioned`, so it works inside Studio's iframe even across sites. Set `false` **only** when the workspace is served over plain HTTP. |
@@ -220,7 +274,7 @@ Stages:
 2. **`template`** runs `scripts/pack-template.mjs` (§4.1) into `/opt/studio/templates/ts-react-hono`. It needs `@rcs/sdk@SDK_VERSION` on the mirror. `--build-arg PACK_SKIP_LOCK=1` skips the lockfile for a local build only; studio refuses to start with that template unless you mount a packed one over it. Verified outside Docker, with `--skip-lock`.
 3. The **runtime** stage contains only the binary (`/usr/local/bin/studio`) and the template. It runs as user 65532 and listens on 8080. Studio runs no other program: git is go-git in the process, SQLite is pure Go.
 
-**Verified** with Docker 29.9.3 against the public registries, with `--build-arg PACK_SKIP_LOCK=1` (no mirror holds `@rcs/sdk` there) and the smoke test below with a packed template mounted over the image's. Plan 4 verified that build; plan 3 could only run the stage commands one by one.
+Every build arg above is required: none has a public default (§3). **Verified** with Docker 29.9.3 against the public registries, before those defaults were removed, with `--build-arg PACK_SKIP_LOCK=1` (no mirror holds `@rcs/sdk` there) and the smoke test below with a packed template mounted over the image's. Plan 4 verified that build; plan 3 could only run the stage commands one by one.
 
 **Smoke test:**
 
