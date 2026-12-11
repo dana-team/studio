@@ -22,7 +22,7 @@ func open(t *testing.T) (*Store, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { _ = s.Close() })
 	return s, path
 }
 
@@ -41,7 +41,9 @@ func TestLock_SecondSessionDenied(t *testing.T) {
 
 func TestLock_SameSessionRenews(t *testing.T) {
 	s, _ := open(t)
-	s.AcquireLock(ctx, "c/n/a", "s1", "alice", 2*time.Minute, t0)
+	if _, _, err := s.AcquireLock(ctx, "c/n/a", "s1", "alice", 2*time.Minute, t0); err != nil {
+		t.Fatal(err)
+	}
 	l, ok, err := s.AcquireLock(ctx, "c/n/a", "s1", "alice", 2*time.Minute, t0.Add(90*time.Second))
 	if !ok || err != nil || !l.ExpiresAt.Equal(t0.Add(210*time.Second)) {
 		t.Fatalf("renew: %+v %v %v", l, ok, err)
@@ -50,7 +52,9 @@ func TestLock_SameSessionRenews(t *testing.T) {
 
 func TestLock_ExpiredTakenOver(t *testing.T) {
 	s, _ := open(t)
-	s.AcquireLock(ctx, "c/n/a", "s1", "alice", 2*time.Minute, t0)
+	if _, _, err := s.AcquireLock(ctx, "c/n/a", "s1", "alice", 2*time.Minute, t0); err != nil {
+		t.Fatal(err)
+	}
 	l, ok, err := s.AcquireLock(ctx, "c/n/a", "s2", "bob", 2*time.Minute, t0.Add(3*time.Minute))
 	if !ok || err != nil || l.Owner != "bob" {
 		t.Fatalf("takeover: %+v %v %v", l, ok, err)
@@ -116,7 +120,9 @@ func TestEvents_SeqAndAfter(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	s.AppendEvent(ctx, "s2", "other", nil)
+	if _, err := s.AppendEvent(ctx, "s2", "other", nil); err != nil {
+		t.Fatal(err)
+	}
 	ev, err := s.EventsAfter(ctx, "s1", 1)
 	if err != nil || len(ev) != 2 || ev[0].Seq != 2 || ev[1].Type != "c" || string(ev[1].Data) != `{"k":"c"}` {
 		t.Fatalf("after 1: %+v %v", ev, err)
@@ -125,20 +131,32 @@ func TestEvents_SeqAndAfter(t *testing.T) {
 
 func TestOverlay_WriteDeleteClear(t *testing.T) {
 	s, _ := open(t)
-	s.PutOverlay(ctx, "s1", "a", []byte("A"))
-	s.PutOverlay(ctx, "s1", "b", []byte("B"))
-	s.DeleteOverlay(ctx, "s1", "b")
-	s.DeleteOverlay(ctx, "s1", "c")
+	if err := s.PutOverlay(ctx, "s1", "a", []byte("A")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.PutOverlay(ctx, "s1", "b", []byte("B")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteOverlay(ctx, "s1", "b"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteOverlay(ctx, "s1", "c"); err != nil {
+		t.Fatal(err)
+	}
 	ch, err := s.Overlay(ctx, "s1")
 	slices.Sort(ch.Delete)
 	if err != nil || len(ch.Write) != 1 || string(ch.Write["a"]) != "A" || !slices.Equal(ch.Delete, []string{"b", "c"}) {
 		t.Fatalf("overlay: %+v %v", ch, err)
 	}
-	s.PutOverlay(ctx, "s1", "c", []byte("C")) // a write after a delete wins
+	if err := s.PutOverlay(ctx, "s1", "c", []byte("C")); err != nil { // a write after a delete wins
+		t.Fatal(err)
+	}
 	if ch, _ := s.Overlay(ctx, "s1"); string(ch.Write["c"]) != "C" || slices.Contains(ch.Delete, "c") {
 		t.Fatalf("rewrite: %+v", ch)
 	}
-	s.ClearOverlay(ctx, "s1")
+	if err := s.ClearOverlay(ctx, "s1"); err != nil {
+		t.Fatal(err)
+	}
 	if ch, _ := s.Overlay(ctx, "s1"); len(ch.Write) != 0 || len(ch.Delete) != 0 {
 		t.Fatalf("cleared: %+v", ch)
 	}
@@ -159,7 +177,9 @@ func TestApp_DuplicateIsErrExists(t *testing.T) {
 	if _, err := s.GetApp(ctx, "x/y/z"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("got %v", err)
 	}
-	s.SetAppFunctions(ctx, "c/n/a", []string{"a-daily"})
+	if err := s.SetAppFunctions(ctx, "c/n/a", []string{"a-daily"}); err != nil {
+		t.Fatal(err)
+	}
 	got, _ := s.GetApp(ctx, "c/n/a")
 	list, _ := s.ListApps(ctx, "c", "n")
 	if got.CloneURL != "https://g/a.git" || !got.CreatedAt.Equal(t0) || got.Functions[0] != "a-daily" || len(list) != 1 {
@@ -170,21 +190,31 @@ func TestApp_DuplicateIsErrExists(t *testing.T) {
 func TestSessionsAndPublishes(t *testing.T) {
 	s, _ := open(t)
 	sess := ports.Session{ID: "s1", AppID: "c/n/a", Owner: "alice", Status: ports.SessionActive, CreatedAt: t0, LastSeen: t0}
-	s.CreateSession(ctx, sess)
+	if err := s.CreateSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
 	sess.DraftHead = "abc"
-	s.UpdateSession(ctx, sess)
+	if err := s.UpdateSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
 	if got, err := s.ActiveSessionFor(ctx, "c/n/a"); err != nil || got.DraftHead != "abc" {
 		t.Fatalf("active: %+v %v", got, err)
 	}
 	sess.Status = ports.SessionEnded
-	s.UpdateSession(ctx, sess)
+	if err := s.UpdateSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.ActiveSessionFor(ctx, "c/n/a"); !errors.Is(err, ports.ErrNotFound) {
 		t.Fatalf("ended session still active: %v", err)
 	}
 	p := ports.Publish{ID: "p1", AppID: "c/n/a", Kind: "publish", CommitSHA: "abc", Phase: ports.PublishBuilding, StartedBy: "alice", StartedAt: t0, UpdatedAt: t0}
-	s.CreatePublish(ctx, p)
+	if err := s.CreatePublish(ctx, p); err != nil {
+		t.Fatal(err)
+	}
 	p.Phase = ports.PublishLive
-	s.UpdatePublish(ctx, p)
+	if err := s.UpdatePublish(ctx, p); err != nil {
+		t.Fatal(err)
+	}
 	got, err := s.GetPublish(ctx, "p1")
 	list, _ := s.ListPublishes(ctx, "c/n/a")
 	if err != nil || got.Phase != ports.PublishLive || len(list) != 1 {
@@ -194,13 +224,17 @@ func TestSessionsAndPublishes(t *testing.T) {
 
 func TestReopen_KeepsData(t *testing.T) {
 	s, path := open(t)
-	s.CreateApp(ctx, app())
-	s.Close()
+	if err := s.CreateApp(ctx, app()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
 	s2, err := Open(Options{Path: path})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s2.Close()
+	defer func() { _ = s2.Close() }()
 	if _, err := s2.GetApp(ctx, "c/n/a"); err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +244,9 @@ func TestReopen_KeepsData(t *testing.T) {
 func TestUpdateSession_NeverRevivesEnded(t *testing.T) {
 	s, _ := open(t)
 	sess := ports.Session{ID: "s1", AppID: "c/n/a", Owner: "alice", Status: ports.SessionStarting, CreatedAt: t0, LastSeen: t0}
-	s.CreateSession(ctx, sess)
+	if err := s.CreateSession(ctx, sess); err != nil {
+		t.Fatal(err)
+	}
 	stale := sess
 	sess.Status = ports.SessionEnded
 	if err := s.UpdateSession(ctx, sess); err != nil {
@@ -240,11 +276,15 @@ func TestInstanceClaim(t *testing.T) {
 	if h, _ := s.InstanceHolder(ctx); h != "b" {
 		t.Fatalf("holder %q", h)
 	}
-	s.ReleaseInstance(ctx, "a") // no longer the holder: nothing changes
+	if err := s.ReleaseInstance(ctx, "a"); err != nil { // no longer the holder: nothing changes
+		t.Fatal(err)
+	}
 	if h, _ := s.InstanceHolder(ctx); h != "b" {
 		t.Fatalf("holder after a stale release %q", h)
 	}
-	s.ReleaseInstance(ctx, "b")
+	if err := s.ReleaseInstance(ctx, "b"); err != nil {
+		t.Fatal(err)
+	}
 	if prev, _ := s.ClaimInstance(ctx, "c"); prev != "" {
 		t.Fatalf("claim after release: previous %q", prev)
 	}
@@ -273,7 +313,7 @@ func TestStaleSessionsAndUnfinished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var ids []string
+	ids := make([]string, 0, len(stale))
 	for _, x := range stale {
 		ids = append(ids, x.ID)
 	}
@@ -305,7 +345,7 @@ func TestStaleSessionsAndUnfinished(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var phases []string
+	phases := make([]string, 0, len(unfinished))
 	for _, p := range unfinished {
 		phases = append(phases, p.Phase)
 	}

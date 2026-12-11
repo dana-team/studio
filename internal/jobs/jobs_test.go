@@ -47,7 +47,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { _ = st.Close() })
 	cfg := &config.Config{Clusters: []config.Cluster{{
 		Name: "c1", AppHostname: "{app}-{namespace}.apps.example.com", WorkspaceHostname: "studio-ws-{app}-{namespace}.apps.example.com",
 	}}}

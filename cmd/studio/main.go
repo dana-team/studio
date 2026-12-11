@@ -50,7 +50,7 @@ func run(path string, log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	defer store.Close()
+	defer func() { _ = store.Close() }()
 	creds, err := registry.Build[ports.CredentialProvider]("credentials", cfg.Credentials.Driver, deps, cfg.Credentials.Options)
 	if err != nil {
 		return err

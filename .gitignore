@@ -1,6 +1,7 @@
 node_modules/
 dist/
 !templates/*/functions/*/dist/
+!internal/adapters/template/tsreacthono/testdata/skeleton/functions/*/dist/
 *.log
 .superpowers/
 coverage/

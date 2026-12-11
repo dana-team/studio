@@ -17,7 +17,7 @@ import (
 type fakePrereqs struct{ missing []string }
 
 func (f *fakePrereqs) Check(ctx context.Context, c ports.Caller, cluster, ns string) ([]prereq.Item, error) {
-	var items []prereq.Item
+	items := make([]prereq.Item, 0, 4)
 	for _, id := range []string{"registry-secret", "git-secret", "cfunc-pool", "nfs"} {
 		st := prereq.OK
 		if slices.Contains(f.missing, id) {
@@ -29,13 +29,14 @@ func (f *fakePrereqs) Check(ctx context.Context, c ports.Caller, cluster, ns str
 }
 
 // committedRound runs one round that writes path and waits for its commit.
-func (e *env) committedRound(t *testing.T, s ports.Session, n int, path, content string) {
+// committedFirstRound runs the session's first round, which writes path.
+func (e *env) committedFirstRound(t *testing.T, s ports.Session, path, content string) {
 	t.Helper()
 	e.model.Add(portstest.Write(path, content), portstest.Finish("ok"))
 	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "change "+path); err != nil {
 		t.Fatal(err)
 	}
-	if r := e.waitRound(t, s.ID, n); r.Status != ports.RoundCommitted {
+	if r := e.waitRound(t, s.ID, 1); r.Status != ports.RoundCommitted {
 		t.Fatalf("round %+v", r)
 	}
 }
@@ -51,7 +52,7 @@ func TestPublish_MergesAndBuildsAtMainHead(t *testing.T) {
 	e := newEnv(t)
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
-	e.committedRound(t, s, 1, "rcs-app.yaml", portstest.Manifest("shop")+withFunction)
+	e.committedFirstRound(t, s, "rcs-app.yaml", portstest.Manifest("shop")+withFunction)
 	p, err := e.svc.Publish(ctx, alice, a.ID)
 	if err != nil {
 		t.Fatal(err)
@@ -91,7 +92,7 @@ func TestSync_DeploysMainWithoutMerging(t *testing.T) {
 	e := newEnv(t)
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
-	e.committedRound(t, s, 1, "web/x.ts", "x")
+	e.committedFirstRound(t, s, "web/x.ts", "x")
 	before := e.git.Branch(ref("shop"), ports.BranchMain)
 	p, err := e.svc.Sync(ctx, alice, a.ID)
 	if err != nil {
@@ -107,7 +108,7 @@ func TestPublish_MainConflict409NothingPushed(t *testing.T) {
 	e := newEnv(t)
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
-	e.committedRound(t, s, 1, "web/App.tsx", "mine")
+	e.committedFirstRound(t, s, "web/App.tsx", "mine")
 	before := e.git.Branch(ref("shop"), ports.BranchMain)
 	e.git.Conflicts = []string{"web/App.tsx"}
 	_, err := e.svc.Publish(ctx, alice, a.ID)
@@ -138,7 +139,7 @@ func TestPublish_MissingPrereqs412(t *testing.T) {
 		t.Fatalf("app without functions: %v", err)
 	}
 	s := e.session(t, alice, a.ID)
-	e.committedRound(t, s, 1, "rcs-app.yaml", portstest.Manifest("shop")+withFunction)
+	e.committedFirstRound(t, s, "rcs-app.yaml", portstest.Manifest("shop")+withFunction)
 	if _, err := e.svc.Publish(ctx, alice, a.ID); !errors.As(err, &se) || se.Status != 412 || !strings.Contains(se.Message, "cfunc-pool") {
 		t.Fatalf("app with functions: %v", err)
 	}
@@ -150,7 +151,9 @@ func TestPublish_DuringRound409(t *testing.T) {
 	s := e.session(t, alice, a.ID)
 	release := make(chan struct{})
 	e.model.Add(portstest.Reply{Wait: release, Msg: portstest.ToolCalls(portstest.Call("finish", map[string]string{"summary": "ok"}))})
-	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "go"); err != nil {
+		t.Fatal(err)
+	}
 	_, err := e.svc.Publish(ctx, alice, a.ID)
 	close(release)
 	if !errors.Is(err, ports.ErrRoundRunning) {
@@ -216,7 +219,7 @@ func TestPublish_InvalidAppRefusedBeforeMerge(t *testing.T) {
 	e := newEnv(t)
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
-	e.committedRound(t, s, 1, "web/App.tsx", "v2")
+	e.committedFirstRound(t, s, "web/App.tsx", "v2")
 	before := e.git.Branch(ref("shop"), ports.BranchMain)
 	e.runtime.CheckErr = errors.Join(ports.ErrInvalidApp, errors.New("spec.service.env sets RCS_FOO"))
 	_, err := e.svc.Publish(ctx, alice, a.ID)
@@ -241,7 +244,7 @@ func TestPublish_UnresolvedConflicts409(t *testing.T) {
 	e := newEnv(t)
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
-	e.committedRound(t, s, 1, "README.md", "<<<<<<< studio/draft\nmine\n=======\ntheirs\n>>>>>>> main\n")
+	e.committedFirstRound(t, s, "README.md", "<<<<<<< studio/draft\nmine\n=======\ntheirs\n>>>>>>> main\n")
 	before := e.git.Branch(ref("shop"), ports.BranchMain)
 	_, err := e.svc.Publish(ctx, alice, a.ID)
 	var se *Error
@@ -299,7 +302,7 @@ func TestPublish_ApplyFailureRecorded(t *testing.T) {
 	e := newEnv(t)
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
-	e.committedRound(t, s, 1, "rcs-app.yaml", portstest.Manifest("shop")+withFunction)
+	e.committedFirstRound(t, s, "rcs-app.yaml", portstest.Manifest("shop")+withFunction)
 	e.runtime.Err = errors.New("function report: quota exceeded")
 	e.runtime.Partial = []string{"report"}
 	if _, err := e.svc.Publish(ctx, alice, a.ID); err == nil {

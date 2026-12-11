@@ -26,6 +26,13 @@ import (
 	"github.com/dana-team/studio/internal/registry"
 )
 
+const (
+	// dataProviderHTTP makes the app reach its data through studio over HTTP.
+	dataProviderHTTP = "http"
+	// triggerHTTP is the HTTP trigger type, in the manifest and in cfunc.
+	triggerHTTP = "http"
+)
+
 func init() {
 	registry.Register("runtime", "capp", func(d registry.Deps, n yaml.Node) (ports.Runtime, error) {
 		var o Options
@@ -153,7 +160,7 @@ func (r *Runtime) Apply(ctx context.Context, c ports.Caller, d ports.Deploy) (po
 	}
 	host := cl.AppHost(d.Ref.App, d.Ref.Namespace)
 	if err := r.applyCapp(ctx, c, d, r.cappRequest(d, host)); err != nil {
-		return ports.DeployResult{}, fmt.Errorf("Capp %s: %w", d.Ref.App, err)
+		return ports.DeployResult{}, fmt.Errorf("deploy Capp %s: %w", d.Ref.App, err)
 	}
 	var names []string
 	for _, f := range m.Spec.Functions {
@@ -195,7 +202,7 @@ func (r *Runtime) ensureSecret(ctx context.Context, c ports.Caller, ref ports.Re
 		return err
 	}
 	_, err = r.backend.CreateSecret(ctx, c, ref.Cluster, ref.Namespace, secrets.SecretRequest{Name: name, Type: "Opaque", Data: map[string]string{
-		"RCS_DATA_PROVIDER": "http",
+		"RCS_DATA_PROVIDER": dataProviderHTTP,
 		"RCS_DATA_URL":      fmt.Sprintf("http://%s.%s.svc.cluster.local/_rcs/data", ref.App, ref.Namespace),
 		tokenKey:            tok,
 		"RCS_APP_ID":        ref.ID(),
@@ -216,7 +223,7 @@ func imageRepository(image string) string {
 
 func (r *Runtime) cappRequest(d ports.Deploy, host string) capps.CappRequest {
 	m, ref := d.Manifest, d.Ref
-	env := []capps.EnvVar{}
+	env := make([]capps.EnvVar, 0, len(m.Spec.Service.Env))
 	for _, e := range m.Spec.Service.Env {
 		env = append(env, capps.EnvVar{Name: e.Name, Value: e.Value})
 	}
@@ -285,8 +292,8 @@ func (r *Runtime) applyFunction(ctx context.Context, c ports.Caller, d ports.Dep
 	}
 	for i, t := range f.Triggers {
 		switch t.Type {
-		case "http":
-			req.Triggers = append(req.Triggers, cfunc.FunctionTrigger{Name: fmt.Sprintf("http-%d", i), Type: "http", Path: t.Path, Methods: []string{t.Method}})
+		case triggerHTTP:
+			req.Triggers = append(req.Triggers, cfunc.FunctionTrigger{Name: fmt.Sprintf("http-%d", i), Type: triggerHTTP, Path: t.Path, Methods: []string{t.Method}})
 		case "cron":
 			req.Triggers = append(req.Triggers, cfunc.FunctionTrigger{Name: fmt.Sprintf("cron-%d", i), Type: "cron", Schedule: t.Schedule})
 		}

@@ -147,7 +147,11 @@ func TestSDKFixture(t *testing.T) {
 	}
 	parts := strings.Split(fx.Token, ".")
 	sig, _ := base64.RawURLEncoding.DecodeString(parts[2])
-	if !ed25519.Verify(seedKey(2).Public().(ed25519.PublicKey), []byte(parts[0]+"."+parts[1]), sig) {
+	pub, ok := seedKey(2).Public().(ed25519.PublicKey)
+	if !ok {
+		t.Fatal("seed key has no ed25519 public key")
+	}
+	if !ed25519.Verify(pub, []byte(parts[0]+"."+parts[1]), sig) {
 		t.Fatal("fixture token does not verify")
 	}
 }

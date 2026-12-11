@@ -33,7 +33,7 @@ func RegisterJobs(srv *Server, token string, r JobRunner) {
 	want := []byte(token)
 	var mu sync.Mutex
 	running := map[string]bool{}
-	srv.Engine.POST("/internal/jobs/:name", func(c *gin.Context) {
+	srv.POST("/internal/jobs/:name", func(c *gin.Context) {
 		got, ok := strings.CutPrefix(c.GetHeader("Authorization"), "Bearer ")
 		if !ok || subtle.ConstantTimeCompare([]byte(got), want) != 1 {
 			abort(c, http.StatusUnauthorized, "UNAUTHORIZED", "a valid jobs token is required")

@@ -34,60 +34,60 @@ func newFakeBackend(t *testing.T) *fakeBackend {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/api/v1/auth/mode":
-			io.WriteString(w, `{"mode":"openshift"}`)
+			_, _ = io.WriteString(w, `{"mode":"openshift"}`)
 		case r.URL.Path == "/api/v1/auth/login":
 			var in struct{ Username, Password string }
 			_ = json.NewDecoder(r.Body).Decode(&in)
 			if in.Username != "alice" || in.Password != "pw" {
 				w.WriteHeader(401)
-				io.WriteString(w, `{"error":{"code":"UNAUTHORIZED","message":"invalid credentials"}}`)
+				_, _ = io.WriteString(w, `{"error":{"code":"UNAUTHORIZED","message":"invalid credentials"}}`)
 				return
 			}
-			io.WriteString(w, `{"accessToken":"t-alice","refreshToken":"r-1","expiresAt":"2026-12-10T12:00:00Z"}`)
+			_, _ = io.WriteString(w, `{"accessToken":"t-alice","refreshToken":"r-1","expiresAt":"2026-12-10T12:00:00Z"}`)
 		case r.URL.Path == "/api/v1/auth/whoami":
 			f.whoami.Add(1)
 			switch token {
 			case "t-alice":
-				io.WriteString(w, `{"username":"alice","groups":["team-a"]}`)
+				_, _ = io.WriteString(w, `{"username":"alice","groups":["team-a"]}`)
 			case "t-bob":
-				io.WriteString(w, `{"username":"bob","groups":["team-b"]}`)
+				_, _ = io.WriteString(w, `{"username":"bob","groups":["team-b"]}`)
 			case "t-viewer":
-				io.WriteString(w, `{"username":"vera","groups":["viewers"]}`)
+				_, _ = io.WriteString(w, `{"username":"vera","groups":["viewers"]}`)
 			case "t-passthrough":
 				w.WriteHeader(501)
-				io.WriteString(w, `{"error":{"code":"NOT_SUPPORTED","message":"whoami is not supported"}}`)
+				_, _ = io.WriteString(w, `{"error":{"code":"NOT_SUPPORTED","message":"whoami is not supported"}}`)
 			default:
 				w.WriteHeader(401)
-				io.WriteString(w, `{"error":{"code":"UNAUTHORIZED","message":"token expired"}}`)
+				_, _ = io.WriteString(w, `{"error":{"code":"UNAUTHORIZED","message":"token expired"}}`)
 			}
 		case r.URL.Path == "/api/v1/clusters/c1/namespaces":
-			io.WriteString(w, `{"items":[{"name":"ns1","status":"Active","canEdit":false}],"total":1}`)
+			_, _ = io.WriteString(w, `{"items":[{"name":"ns1","status":"Active","canEdit":false}],"total":1}`)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/clusters/c1/namespaces/") && strings.HasSuffix(r.URL.Path, "/secrets/names"):
 			// Listing Secrets needs edit rights: a viewer is refused.
 			if token == "t-viewer" {
 				w.WriteHeader(403)
-				io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"vera cannot list secrets"}}`)
+				_, _ = io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"vera cannot list secrets"}}`)
 				return
 			}
-			io.WriteString(w, `{"items":[]}`)
+			_, _ = io.WriteString(w, `{"items":[]}`)
 		case strings.HasPrefix(r.URL.Path, "/api/v1/clusters/c1/namespaces/"):
 			f.namespace.Add(1)
 			if f.nsDown.Load() {
 				w.WriteHeader(503)
-				io.WriteString(w, `{"error":{"code":"UNAVAILABLE","message":"cluster c1 is unreachable"}}`)
+				_, _ = io.WriteString(w, `{"error":{"code":"UNAVAILABLE","message":"cluster c1 is unreachable"}}`)
 				return
 			}
 			if _, gone := f.revoked.Load(token); gone {
 				w.WriteHeader(403)
-				io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"no access"}}`)
+				_, _ = io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"no access"}}`)
 				return
 			}
 			if strings.HasSuffix(r.URL.Path, "/secret-ns") {
 				w.WriteHeader(403)
-				io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"alice cannot read secret-ns"}}`)
+				_, _ = io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"alice cannot read secret-ns"}}`)
 				return
 			}
-			io.WriteString(w, `{"name":"ns1","status":"Active","canEdit":false}`)
+			_, _ = io.WriteString(w, `{"name":"ns1","status":"Active","canEdit":false}`)
 		default:
 			w.WriteHeader(404)
 		}
@@ -149,7 +149,7 @@ func TestIdentity_WhoAmI401Is401(t *testing.T) {
 func TestIdentity_Me(t *testing.T) {
 	e, _ := testServer(t)
 	code, body := call(e, "GET", "/api/v1/me", "t-alice")
-	if code != 200 || body["username"] != "alice" || body["groups"].([]any)[0] != "team-a" {
+	if code != 200 || body["username"] != "alice" || as[string](first(body["groups"])) != "team-a" {
 		t.Fatalf("%d %v", code, body)
 	}
 }
@@ -200,11 +200,27 @@ func TestNamespaceAccess_UnknownCluster404(t *testing.T) {
 func TestClustersAndNamespaces_ListedAsCaller(t *testing.T) {
 	e, _ := testServer(t)
 	code, body := call(e, "GET", "/api/v1/clusters", "t-alice")
-	if code != 200 || body["items"].([]any)[0] != "c1" {
+	if code != 200 || first(body["items"]) != "c1" {
 		t.Fatalf("clusters %d %v", code, body)
 	}
 	code, body = call(e, "GET", "/api/v1/clusters/c1/namespaces", "t-alice")
-	if code != 200 || body["items"].([]any)[0].(map[string]any)["name"] != "ns1" {
+	if code != 200 || as[map[string]any](first(body["items"]))["name"] != "ns1" {
 		t.Fatalf("namespaces %d %v", code, body)
 	}
+}
+
+// as returns v as a T, or T's zero value when v is not one, so the check that
+// reads it fails instead of the test panicking.
+func as[T any](v any) T {
+	x, _ := v.(T)
+	return x
+}
+
+// first returns the first element of a JSON array, or nil when v is not a
+// non-empty array.
+func first(v any) any {
+	if a := as[[]any](v); len(a) > 0 {
+		return a[0]
+	}
+	return nil
 }

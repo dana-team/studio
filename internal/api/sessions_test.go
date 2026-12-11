@@ -55,7 +55,7 @@ func newSessionEnv(t *testing.T) *sessionEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { _ = st.Close() })
 	cfg := &config.Config{Clusters: []config.Cluster{{Name: "c1", AppHostname: "{app}.apps.example.com", WorkspaceHostname: "ws-{app}.apps.example.com"}}}
 	model, builder := &portstest.Model{}, &portstest.Builder{}
 	git := portstest.NewGit()
@@ -109,7 +109,7 @@ func (se *sessionEnv) startSession(t *testing.T) string {
 	if _, leaked := body["workspaceToken"]; leaked {
 		t.Fatal("workspace token in the response")
 	}
-	return body["id"].(string)
+	return as[string](body["id"])
 }
 
 func TestAppRoutes(t *testing.T) {
@@ -126,7 +126,7 @@ func TestAppRoutes(t *testing.T) {
 	if _, body := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps/shop", "t-alice", ""); body["appUrl"] != "https://shop.apps.example.com" {
 		t.Fatalf("appUrl %v", body["appUrl"])
 	}
-	if _, body := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps", "t-alice", ""); body["items"].([]any)[0].(map[string]any)["appUrl"] != "https://shop.apps.example.com" {
+	if _, body := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps", "t-alice", ""); as[map[string]any](first(body["items"]))["appUrl"] != "https://shop.apps.example.com" {
 		t.Fatalf("list appUrl %v", body)
 	}
 	if code, _ := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/ns1/apps/nope", "t-alice", ""); code != 404 {
@@ -198,7 +198,7 @@ func TestSessionRoutes_MessagesAndFiles(t *testing.T) {
 	for {
 		_, body = doJSON(se.srv, "GET", "/api/v1/sessions/"+id, "t-alice", "")
 		rounds, _ := body["rounds"].([]any)
-		if len(rounds) == 1 && rounds[0].(map[string]any)["status"] == "committed" {
+		if len(rounds) == 1 && as[map[string]any](rounds[0])["status"] == "committed" {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -229,7 +229,7 @@ func readEvents(t *testing.T, url, lastID string, n int) []eventJSON {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" {
 		t.Fatalf("events %d %s", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
@@ -266,8 +266,12 @@ func TestEvents_ResumeFromLastEventID(t *testing.T) {
 	if err != nil || len(all) == 0 {
 		t.Fatal(all, err)
 	}
-	se.store.AppendEvent(context.Background(), id, "x.one", map[string]int{"n": 1})
-	se.store.AppendEvent(context.Background(), id, "x.two", map[string]int{"n": 2})
+	if _, err := se.store.AppendEvent(context.Background(), id, "x.one", map[string]int{"n": 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := se.store.AppendEvent(context.Background(), id, "x.two", map[string]int{"n": 2}); err != nil {
+		t.Fatal(err)
+	}
 	last := all[len(all)-1].Seq
 	got := readEvents(t, ts.URL+"/api/v1/sessions/"+id+"/events", strconvI(last), 2)
 	if len(got) != 2 || got[0].Type != "x.one" || got[1].Type != "x.two" || got[0].Seq != last+1 {
@@ -365,9 +369,9 @@ func TestEvents_CloseStreamsEndsStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	done := make(chan struct{})
-	go func() { io.Copy(io.Discard, resp.Body); close(done) }()
+	go func() { _, _ = io.Copy(io.Discard, resp.Body); close(done) }()
 	se.srv.CloseStreams()
 	select {
 	case <-done:
@@ -415,7 +419,7 @@ func TestMessages_BodyLimit(t *testing.T) {
 		req.Header.Set("Authorization", "Bearer t-alice")
 		req.Header.Set("Content-Type", "application/json")
 		w := httptest.NewRecorder()
-		se.srv.Engine.ServeHTTP(w, req)
+		se.srv.ServeHTTP(w, req)
 		if w.Code != http.StatusRequestEntityTooLarge || !strings.Contains(w.Body.String(), "TOO_LARGE") {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}

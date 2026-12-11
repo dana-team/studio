@@ -1,11 +1,8 @@
 package session
 
 import (
-	"gopkg.in/yaml.v3"
-
 	"context"
 	"errors"
-	"github.com/dana-team/studio/internal/manifest"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -14,9 +11,12 @@ import (
 	"testing"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/dana-team/studio/internal/adapters/store/sqlite"
 	"github.com/dana-team/studio/internal/cappbackend"
 	"github.com/dana-team/studio/internal/config"
+	"github.com/dana-team/studio/internal/manifest"
 	"github.com/dana-team/studio/internal/ports"
 	"github.com/dana-team/studio/internal/ports/portstest"
 )
@@ -47,7 +47,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { _ = st.Close() })
 	cfg := &config.Config{Clusters: []config.Cluster{{
 		Name: "c1", AppHostname: "{app}-{namespace}.apps.example.com", WorkspaceHostname: "studio-ws-{app}-{namespace}.apps.example.com",
 	}}}
@@ -307,7 +307,9 @@ func TestRound_CommitsAsCallerAndClearsOverlay(t *testing.T) {
 
 	// The next round sees the first as history.
 	e.model.Add(portstest.Finish("Nothing to do."))
-	e.svc.SendMessage(ctx, alice, s.ID, "again")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "again"); err != nil {
+		t.Fatal(err)
+	}
 	e.waitRound(t, s.ID, 2)
 	req := e.model.Requests[len(e.model.Requests)-1]
 	if req.Messages[1].Content != "Add a page\nwith details" || req.Messages[2].Content != "Added a page." {
@@ -321,7 +323,9 @@ func TestRound_FailureKeepsOverlay(t *testing.T) {
 	s := e.session(t, alice, a.ID)
 	commits := len(e.git.Commits)
 	e.model.Add(portstest.Write("web/A.tsx", "a"), portstest.Reply{Err: ports.ErrStreamInterrupted})
-	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "go"); err != nil {
+		t.Fatal(err)
+	}
 	r := e.waitRound(t, s.ID, 1)
 	if r.Status != ports.RoundFailed || r.Reason != "model_error" {
 		t.Fatalf("round %+v", r)
@@ -336,7 +340,9 @@ func TestRound_FailureKeepsOverlay(t *testing.T) {
 		t.Fatalf("failed event %v", ev)
 	}
 	// Still usable: the next round commits the kept edit too.
-	e.svc.SendMessage(ctx, alice, s.ID, "again")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "again"); err != nil {
+		t.Fatal(err)
+	}
 	if r := e.waitRound(t, s.ID, 2); r.Status != ports.RoundCommitted {
 		t.Fatalf("round 2 %+v", r)
 	}
@@ -350,12 +356,16 @@ func TestRound_StepLimitAndChecks(t *testing.T) {
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
 	e.model.Add(portstest.Reply{Msg: ports.Message{Content: "hmm"}}, portstest.Reply{Msg: ports.Message{Content: "hmm"}})
-	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "go"); err != nil {
+		t.Fatal(err)
+	}
 	if r := e.waitRound(t, s.ID, 1); r.Reason != "step_limit" {
 		t.Fatalf("round %+v", r)
 	}
 	e.preview.AgentFor(a.Ref()).Results["test"] = []ports.ExecResult{{ExitCode: 1, Output: "fail"}}
-	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "go"); err != nil {
+		t.Fatal(err)
+	}
 	if r := e.waitRound(t, s.ID, 2); r.Reason != "checks_failed" {
 		t.Fatalf("round %+v", r)
 	}
@@ -368,7 +378,9 @@ func TestRound_AuthExpired(t *testing.T) {
 	e.preview.EnsureErr = func(n int, c ports.Caller) error {
 		return &cappbackend.Error{Status: 401, Code: "UNAUTHORIZED", Message: "token expired"}
 	}
-	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "go"); err != nil {
+		t.Fatal(err)
+	}
 	if r := e.waitRound(t, s.ID, 1); r.Status != ports.RoundFailed || r.Reason != "auth_expired" {
 		t.Fatalf("round %+v", r)
 	}
@@ -385,12 +397,16 @@ func TestRound_DraftMoved(t *testing.T) {
 		e.git.SetBranch(ref("shop"), ports.BranchDraft, d.Tree)
 	}
 	e.model.Add(portstest.Write("web/A.tsx", "a"), portstest.Finish("ok"))
-	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "go"); err != nil {
+		t.Fatal(err)
+	}
 	if r := e.waitRound(t, s.ID, 1); r.Reason != "draft_moved" {
 		t.Fatalf("round %+v", r)
 	}
 	// The next round commits the kept edit on top of the moved branch.
-	e.svc.SendMessage(ctx, alice, s.ID, "again")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "again"); err != nil {
+		t.Fatal(err)
+	}
 	if r := e.waitRound(t, s.ID, 2); r.Status != ports.RoundCommitted {
 		t.Fatalf("round 2 %+v", r)
 	}
@@ -405,12 +421,18 @@ func TestRound_RebuildsCrashedWorkspace(t *testing.T) {
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
 	e.model.Add(portstest.Write("web/A.tsx", "a"), portstest.Reply{Err: ports.ErrStreamInterrupted})
-	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "go"); err != nil {
+		t.Fatal(err)
+	}
 	e.waitRound(t, s.ID, 1)
 	ag := e.preview.AgentFor(a.Ref())
-	ag.PutTree(ctx, ports.FileTree{}) // the pod restarted with an empty disk
+	if err := ag.PutTree(ctx, ports.FileTree{}); err != nil { // the pod restarted with an empty disk
+		t.Fatal(err)
+	}
 	before := ag.PutTrees
-	e.svc.SendMessage(ctx, alice, s.ID, "again")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "again"); err != nil {
+		t.Fatal(err)
+	}
 	e.waitRound(t, s.ID, 2)
 	if ag.PutTrees != before+1 {
 		t.Fatalf("tree not re-uploaded: %d → %d", before, ag.PutTrees)
@@ -460,7 +482,9 @@ func TestCancel_EndsRoundCancelled(t *testing.T) {
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
 	e.model.Add(portstest.Reply{Wait: make(chan struct{})})
-	e.svc.SendMessage(ctx, alice, s.ID, "go")
+	if _, err := e.svc.SendMessage(ctx, alice, s.ID, "go"); err != nil {
+		t.Fatal(err)
+	}
 	if err := e.svc.Cancel(ctx, alice, s.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -539,7 +563,7 @@ func TestSubscribe_ReplayThenLive(t *testing.T) {
 	defer stop()
 	e.svc.emit(s.ID, "t", map[string]int{"n": 3}, false)
 	e.svc.emit(s.ID, "c", map[string]int{"n": 4}, true)
-	var want []string
+	want := make([]string, 0, len(past)+1)
 	for _, ev := range past[1:] {
 		want = append(want, ev.Type)
 	}

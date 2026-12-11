@@ -50,36 +50,37 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	switch {
 	case r.Method == "GET" && r.URL.Path == ns+"/secrets/names":
-		var names []string
+		names := make([]string, 0, len(f.secrets))
 		for n := range f.secrets {
 			names = append(names, n)
 		}
-		json.NewEncoder(w).Encode(map[string]any{"items": names})
+		_ = json.NewEncoder(w).Encode(map[string]any{"items": names})
 	case r.Method == "POST" && r.URL.Path == ns+"/secrets":
 		if f.forbidSecrets {
 			w.WriteHeader(403)
-			io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"alice cannot create secrets in ns1"}}`)
+			_, _ = io.WriteString(w, `{"error":{"code":"FORBIDDEN","message":"alice cannot create secrets in ns1"}}`)
 			return
 		}
-		name := body["name"].(string)
+		name, _ := body["name"].(string)
 		f.secrets[name] = true
 		f.createdSecrets = append(f.createdSecrets, name)
 		w.WriteHeader(201)
-		io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{}`)
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, ns+"/cfunc/pools/"):
 		if f.pools[strings.TrimPrefix(r.URL.Path, ns+"/cfunc/pools/")] {
-			io.WriteString(w, `{"name":"studio-node","flavor":"node"}`)
+			_, _ = io.WriteString(w, `{"name":"studio-node","flavor":"node"}`)
 			return
 		}
 		w.WriteHeader(404)
-		io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"not found"}}`)
+		_, _ = io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"not found"}}`)
 	case r.Method == "POST" && r.URL.Path == ns+"/cfunc/pools":
-		f.pools[body["name"].(string)] = true
+		name, _ := body["name"].(string)
+		f.pools[name] = true
 		f.poolRequests = append(f.poolRequests, body)
 		w.WriteHeader(201)
-		io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{}`)
 	case r.Method == "GET" && r.URL.Path == ns:
-		io.WriteString(w, `{"name":"ns1","status":"Active","quota":{"cpu":"4","memory":"8Gi","pods":20,"used":{"cpu":"1","memory":"2Gi","pods":3}}}`)
+		_, _ = io.WriteString(w, `{"name":"ns1","status":"Active","quota":{"cpu":"4","memory":"8Gi","pods":20,"used":{"cpu":"1","memory":"2Gi","pods":3}}}`)
 	default:
 		w.WriteHeader(404)
 	}

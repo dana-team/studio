@@ -110,7 +110,7 @@ func (t *Template) CheckContent(p string, data []byte) error {
 		Scripts map[string]any `json:"scripts"`
 	}
 	if err := json.Unmarshal(data, &pkg); err != nil {
-		return fmt.Errorf("package.json is not valid JSON: %v", err)
+		return fmt.Errorf("package.json is not valid JSON: %w", err)
 	}
 	if !reflect.DeepEqual(pkg.Scripts, t.scripts) {
 		return errors.New("package.json scripts are the template's checks and may not be changed (AGENTS.md rule 1); keep \"scripts\" exactly as it is and change only dependencies")

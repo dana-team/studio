@@ -83,18 +83,18 @@ func setup(t *testing.T) (*backendtest.Backend, *Runtime) {
 func js(v any) any {
 	b, _ := json.Marshal(v)
 	var out any
-	json.Unmarshal(b, &out)
+	_ = json.Unmarshal(b, &out)
 	return out
 }
 
 func envMap(capp map[string]any) map[string]any {
 	out := map[string]any{}
-	for _, e := range capp["env"].([]any) {
-		m := e.(map[string]any)
+	for _, e := range as[[]any](capp["env"]) {
+		m := as[map[string]any](e)
 		if vf, ok := m["valueFrom"]; ok {
-			out[m["name"].(string)] = vf
+			out[as[string](m["name"])] = vf
 		} else {
-			out[m["name"].(string)] = m["value"]
+			out[as[string](m["name"])] = m["value"]
 		}
 	}
 	return out
@@ -110,9 +110,9 @@ func TestApply_FirstPublishCreatesAll(t *testing.T) {
 		t.Fatalf("result %+v", res)
 	}
 	sec := be.Get("ns1", "secrets", "studio-rt-shop")
-	data := sec["data"].(map[string]any)
+	data := as[map[string]any](sec["data"])
 	if data["RCS_DATA_PROVIDER"] != "http" || data["RCS_DATA_URL"] != "http://shop.ns1.svc.cluster.local/_rcs/data" ||
-		data["RCS_APP_ID"] != "c1/ns1/shop" || len(data["RCS_DATA_TOKEN"].(string)) < 40 {
+		data["RCS_APP_ID"] != "c1/ns1/shop" || len(as[string](data["RCS_DATA_TOKEN"])) < 40 {
 		t.Fatalf("secret %v", data)
 	}
 	c := be.Last("capps", "shop")
@@ -150,7 +150,11 @@ func TestApply_FirstPublishCreatesAll(t *testing.T) {
 	if f["pool"] != "studio-node" || !equalJSON(f["source"], js(map[string]any{"url": "https://git.example.com/rcs-apps/c1/ns1/shop.git", "ref": "abc123", "path": "functions/report/dist/index.js", "build": false})) {
 		t.Fatalf("function %v", f)
 	}
-	sv := f["secretVolumes"].([]any)[0].(map[string]any)
+	vols := as[[]any](f["secretVolumes"])
+	if len(vols) == 0 {
+		t.Fatalf("no secret volumes in %v", f)
+	}
+	sv := as[map[string]any](vols[0])
 	if sv["secretName"] != "studio-rt-shop" {
 		t.Fatalf("secret volume %v", sv)
 	}
@@ -183,7 +187,7 @@ func TestApply_SecondPublishUpdatesNotDuplicates(t *testing.T) {
 	if got := be.WritesOf("cfunc/functions"); !slices.Equal(got, []string{"POST shop-report", "POST shop-hook", "POST shop-report", "PUT shop-report", "POST shop-hook", "PUT shop-hook"}) {
 		t.Fatalf("function writes %v", got)
 	}
-	if be.Get("ns1", "cfunc/functions", "shop-report")["source"].(map[string]any)["ref"] != "r2" {
+	if as[map[string]any](be.Get("ns1", "cfunc/functions", "shop-report")["source"])["ref"] != "r2" {
 		t.Fatal("function not updated to r2")
 	}
 }
@@ -191,10 +195,14 @@ func TestApply_SecondPublishUpdatesNotDuplicates(t *testing.T) {
 func TestApply_RuntimeSecretNeverRegenerated(t *testing.T) {
 	be, rt := setup(t)
 	m := parse(t, baseManifest)
-	rt.Apply(ctx, alice, deploy(m, "r1"))
-	tok := be.Get("ns1", "secrets", "studio-rt-shop")["data"].(map[string]any)["RCS_DATA_TOKEN"]
-	rt.Apply(ctx, alice, deploy(m, "r2"))
-	if got := be.Get("ns1", "secrets", "studio-rt-shop")["data"].(map[string]any)["RCS_DATA_TOKEN"]; got != tok {
+	if _, err := rt.Apply(ctx, alice, deploy(m, "r1")); err != nil {
+		t.Fatal(err)
+	}
+	tok := as[map[string]any](be.Get("ns1", "secrets", "studio-rt-shop")["data"])["RCS_DATA_TOKEN"]
+	if _, err := rt.Apply(ctx, alice, deploy(m, "r2")); err != nil {
+		t.Fatal(err)
+	}
+	if got := as[map[string]any](be.Get("ns1", "secrets", "studio-rt-shop")["data"])["RCS_DATA_TOKEN"]; got != tok {
 		t.Fatal("token regenerated")
 	}
 	if got := be.WritesOf("secrets"); !slices.Equal(got, []string{"POST studio-rt-shop"}) {
@@ -204,7 +212,9 @@ func TestApply_RuntimeSecretNeverRegenerated(t *testing.T) {
 
 func TestApply_RemovedFunctionDeleted(t *testing.T) {
 	be, rt := setup(t)
-	rt.Apply(ctx, alice, deploy(parse(t, baseManifest+functions), "r1"))
+	if _, err := rt.Apply(ctx, alice, deploy(parse(t, baseManifest+functions), "r1")); err != nil {
+		t.Fatal(err)
+	}
 	res, err := rt.Apply(ctx, alice, deploy(parse(t, baseManifest), "r2", "report", "hook", "gone"))
 	if err != nil || len(res.Functions) != 0 {
 		t.Fatal(res, err)
@@ -242,7 +252,9 @@ func TestApply_AuthDisabledRejected(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 	be, rt := setup(t)
-	rt.Apply(ctx, alice, deploy(parse(t, baseManifest), "r1"))
+	if _, err := rt.Apply(ctx, alice, deploy(parse(t, baseManifest), "r1")); err != nil {
+		t.Fatal(err)
+	}
 	be.Status["capps/shop"] = map[string]any{"status": map[string]any{
 		"conditions":  []any{map[string]any{"type": "Ready", "status": "True"}, map[string]any{"type": "ImageUpdateResolved", "status": "True"}},
 		"imageUpdate": map[string]any{"resolvedDigest": "sha256:abc"},
@@ -309,4 +321,11 @@ func TestCheck_InvalidManifest(t *testing.T) {
 	if !errors.Is(err, ports.ErrInvalidApp) || len(be.Writes) != 0 {
 		t.Fatalf("%v %v", err, be.Writes)
 	}
+}
+
+// as returns v as a T, or T's zero value when v is not one, so the check that
+// reads it fails instead of the test panicking.
+func as[T any](v any) T {
+	x, _ := v.(T)
+	return x
 }

@@ -100,7 +100,7 @@ func (p *Provider) secret(ctx context.Context, caller ports.Caller, ref ports.Re
 	}
 	tok := s.Data["WORKSPACE_TOKEN"]
 	if tok == "" {
-		return "", fmt.Errorf("Secret %s has no WORKSPACE_TOKEN; delete it to start over", name)
+		return "", fmt.Errorf("workspace Secret %s has no WORKSPACE_TOKEN; delete it to start over", name)
 	}
 	return tok, nil
 }

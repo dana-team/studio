@@ -48,7 +48,7 @@ func server(t *testing.T, h http.HandlerFunc) *Provider {
 
 func sse(w http.ResponseWriter, body string) {
 	w.Header().Set("Content-Type", "text/event-stream")
-	io.WriteString(w, body)
+	_, _ = io.WriteString(w, body)
 }
 
 func TestStream_TextAndToolCalls(t *testing.T) {
@@ -79,7 +79,7 @@ func TestStream_SendsToolsAndAuth(t *testing.T) {
 	var auth, path string
 	p := server(t, func(w http.ResponseWriter, r *http.Request) {
 		auth, path = r.Header.Get("Authorization"), r.URL.Path
-		json.NewDecoder(r.Body).Decode(&got)
+		_ = json.NewDecoder(r.Body).Decode(&got)
 		sse(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
 	})
 	req := ports.ChatRequest{
@@ -99,15 +99,26 @@ func TestStream_SendsToolsAndAuth(t *testing.T) {
 	if got["model"] != "coder" || got["stream"] != true || got["tool_choice"] != "auto" || got["max_tokens"] != float64(8192) || got["temperature"] != 0.2 {
 		t.Fatalf("body %v", got)
 	}
-	tools := got["tools"].([]any)
-	fn := tools[0].(map[string]any)["function"].(map[string]any)
-	if tools[0].(map[string]any)["type"] != "function" || fn["name"] != "read_file" || fn["parameters"].(map[string]any)["type"] != "object" {
+	tools := as[[]any](got["tools"])
+	if len(tools) == 0 {
+		t.Fatalf("no tools in %v", got)
+	}
+	tool0 := as[map[string]any](tools[0])
+	fn := as[map[string]any](tool0["function"])
+	if tool0["type"] != "function" || fn["name"] != "read_file" || as[map[string]any](fn["parameters"])["type"] != "object" {
 		t.Fatalf("tools %v", tools)
 	}
-	msgs := got["messages"].([]any)
-	asst, tool := msgs[1].(map[string]any), msgs[2].(map[string]any)
-	tc := asst["tool_calls"].([]any)[0].(map[string]any)
-	if tc["id"] != "c1" || tc["type"] != "function" || tc["function"].(map[string]any)["arguments"] != `{"path":"a"}` || tool["tool_call_id"] != "c1" || tool["role"] != "tool" {
+	msgs := as[[]any](got["messages"])
+	if len(msgs) < 3 {
+		t.Fatalf("messages %v", msgs)
+	}
+	asst, tool := as[map[string]any](msgs[1]), as[map[string]any](msgs[2])
+	calls := as[[]any](asst["tool_calls"])
+	if len(calls) == 0 {
+		t.Fatalf("no tool calls in %v", asst)
+	}
+	tc := as[map[string]any](calls[0])
+	if tc["id"] != "c1" || tc["type"] != "function" || as[map[string]any](tc["function"])["arguments"] != `{"path":"a"}` || tool["tool_call_id"] != "c1" || tool["role"] != "tool" {
 		t.Fatalf("messages %v", msgs)
 	}
 }
@@ -144,7 +155,7 @@ func TestStream_GivesUpAfterThreeRetries(t *testing.T) {
 	p := server(t, func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
 		w.WriteHeader(429)
-		io.WriteString(w, `{"error":{"message":"slow down"}}`)
+		_, _ = io.WriteString(w, `{"error":{"message":"slow down"}}`)
 	})
 	_, err := p.Stream(ctx, ports.ChatRequest{}, func(ports.Delta) {})
 	if err == nil || !strings.Contains(err.Error(), "429") || !strings.Contains(err.Error(), "slow down") || n.Load() != 4 {
@@ -157,7 +168,7 @@ func TestStream_ClientErrorNotRetried(t *testing.T) {
 	p := server(t, func(w http.ResponseWriter, r *http.Request) {
 		n.Add(1)
 		w.WriteHeader(400)
-		io.WriteString(w, `{"error":{"message":"model does not support tools"}}`)
+		_, _ = io.WriteString(w, `{"error":{"message":"model does not support tools"}}`)
 	})
 	_, err := p.Stream(ctx, ports.ChatRequest{}, func(ports.Delta) {})
 	if err == nil || !strings.Contains(err.Error(), "model does not support tools") || n.Load() != 1 {
@@ -178,7 +189,7 @@ func TestStream_NoRetryAfterFirstByte(t *testing.T) {
 }
 
 func TestStream_CutMidToolCall(t *testing.T) {
-	cut := twoToolCalls[:strings.Index(twoToolCalls, `"content\":\"x\"`)]
+	cut, _, _ := strings.Cut(twoToolCalls, `"content\":\"x\"`)
 	cut = cut[:strings.LastIndex(cut, "data:")]
 	p := server(t, func(w http.ResponseWriter, r *http.Request) { sse(w, cut) })
 	_, err := p.Stream(ctx, ports.ChatRequest{}, func(ports.Delta) {})
@@ -221,4 +232,11 @@ data: [DONE]
 	if msg, _ := p.Stream(ctx, ports.ChatRequest{}, func(ports.Delta) {}); msg.Truncated {
 		t.Fatal("a tool_calls finish is not truncated")
 	}
+}
+
+// as returns v as a T, or T's zero value when v is not one, so the check that
+// reads it fails instead of the test panicking.
+func as[T any](v any) T {
+	x, _ := v.(T)
+	return x
 }

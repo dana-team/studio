@@ -79,11 +79,12 @@ func TestRun_StreamsFileContent(t *testing.T) {
 	var text string
 	for _, e := range h.events {
 		if e.typ == "file.streaming" {
-			d := e.data.(map[string]any)
+			d, _ := e.data.(map[string]any)
 			if d["path"] != "web/s.tsx" {
 				t.Fatalf("streaming %v", d)
 			}
-			text += d["delta"].(string)
+			delta, _ := d["delta"].(string)
+			text += delta
 		}
 	}
 	if text != "hello" {
@@ -93,7 +94,7 @@ func TestRun_StreamsFileContent(t *testing.T) {
 
 func TestRun_HistoryIsBounded(t *testing.T) {
 	h := newHarness(t, finishCall())
-	var hist []ports.Message
+	hist := make([]ports.Message, 0, 10)
 	for i := range 5 {
 		hist = append(hist, ports.Message{Role: "user", Content: "req" + string(rune('0'+i))}, ports.Message{Role: "assistant", Content: "sum"})
 	}
@@ -175,7 +176,7 @@ func TestRun_ChecksNeverPass(t *testing.T) {
 }
 
 func TestRun_NeverFinishes(t *testing.T) {
-	var turns []turn
+	turns := make([]turn, 0, 21)
 	for range 21 {
 		turns = append(turns, calls(call("list_files", map[string]any{})))
 	}

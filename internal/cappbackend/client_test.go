@@ -84,7 +84,9 @@ func TestClient_NonJSONError(t *testing.T) {
 
 func TestClient_EscapesPathSegments(t *testing.T) {
 	c, rec := server(t, 200, `{}`)
-	c.GetCapp(ctx, alice, "c1", "ns1", "a/b")
+	if _, err := c.GetCapp(ctx, alice, "c1", "ns1", "a/b"); err != nil {
+		t.Fatal(err)
+	}
 	if rec.rawPath != "/api/v1/clusters/c1/namespaces/ns1/capps/a%2Fb" {
 		t.Fatalf("raw path %q", rec.rawPath)
 	}
