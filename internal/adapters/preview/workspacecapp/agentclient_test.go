@@ -189,11 +189,11 @@ func TestAgentAnswers_AreCapped(t *testing.T) {
 	a := agentServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/_ws/files/big.txt":
-			w.Write([]byte(strings.Repeat("x", 2048)))
+			_, _ = w.Write([]byte(strings.Repeat("x", 2048)))
 		case "/_ws/files/small.txt":
-			w.Write([]byte(strings.Repeat("x", 1024)))
+			_, _ = w.Write([]byte(strings.Repeat("x", 1024)))
 		case "/_ws/files":
-			w.Write([]byte(`{"files":["` + strings.Repeat("a", 2048) + `"]}`))
+			_, _ = w.Write([]byte(`{"files":["` + strings.Repeat("a", 2048) + `"]}`))
 		}
 	})
 	if _, err := a.GetFile(context.Background(), "big.txt"); err == nil || !strings.Contains(err.Error(), "over") {

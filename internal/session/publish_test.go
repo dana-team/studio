@@ -29,7 +29,6 @@ func (f *fakePrereqs) Check(ctx context.Context, c ports.Caller, cluster, ns str
 	return items, nil
 }
 
-// committedRound runs one round that writes path and waits for its commit.
 // committedFirstRound runs the session's first round, which writes path.
 func (e *env) committedFirstRound(t *testing.T, s ports.Session, path, content string) {
 	t.Helper()
@@ -131,7 +130,7 @@ func TestPublish_MainMoved409(t *testing.T) {
 	e := newEnv(t)
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
-	e.committedRound(t, s, 1, "web/App.tsx", "mine")
+	e.committedFirstRound(t, s, "web/App.tsx", "mine")
 	e.git.MergeErr = fmt.Errorf("main: %w", ports.ErrBaseMoved)
 	_, err := e.svc.Publish(ctx, alice, a.ID)
 	var se *Error
@@ -149,7 +148,7 @@ func TestPublish_OneAtATime(t *testing.T) {
 	e := newEnv(t)
 	a := e.app(t, "shop")
 	s := e.session(t, alice, a.ID)
-	e.committedRound(t, s, 1, "web/App.tsx", "mine")
+	e.committedFirstRound(t, s, "web/App.tsx", "mine")
 	var second error
 	e.git.BeforeMerge = func() {
 		e.git.BeforeMerge = nil
