@@ -65,7 +65,7 @@ func (a *agentClient) do(ctx context.Context, timeout time.Duration, method, pat
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if out == nil {
 		_, _ = io.Copy(io.Discard, resp.Body)
 		return nil
@@ -90,7 +90,7 @@ func (a *agentClient) open(ctx context.Context, method, path string, body io.Rea
 	if resp.StatusCode < 300 {
 		return resp, nil
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	var e struct{ Error string }
 	msg := strings.TrimSpace(string(b))
@@ -212,7 +212,7 @@ func (a *agentClient) Logs(ctx context.Context, onLine func(string)) error {
 		}
 		return err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	sc := bufio.NewScanner(resp.Body)
 	sc.Buffer(make([]byte, 64*1024), 1024*1024)
 	for sc.Scan() {

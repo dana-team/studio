@@ -34,11 +34,6 @@ type server struct {
 
 func (s *server) now() time.Time { return s.d.Now() }
 
-const (
-	groupKey     = "studio.api"
-	namespaceKey = "studio.namespaceGroup"
-)
-
 // Server is the engine plus the route groups later route files attach to.
 type Server struct {
 	*gin.Engine

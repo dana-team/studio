@@ -221,14 +221,15 @@ func (c *Config) validate() error {
 
 // ConsoleOrigins are the origins that may call the API from a browser.
 func (c *Config) ConsoleOrigins() []string {
-	out := []string{strings.TrimRight(c.Console.URL, "/")}
+	out := make([]string, 0, 1+len(c.Console.ExtraOrigins))
+	out = append(out, strings.TrimRight(c.Console.URL, "/"))
 	for _, o := range c.Console.ExtraOrigins {
 		out = append(out, strings.TrimRight(o, "/"))
 	}
 	return out
 }
 
-// AppLoginURL is the console page app users are sent to to log in.
+// AppLoginURL is the console page that app users are sent to for logging in.
 func (c *Config) AppLoginURL() string {
 	return strings.TrimRight(c.Console.URL, "/") + "/app-login"
 }

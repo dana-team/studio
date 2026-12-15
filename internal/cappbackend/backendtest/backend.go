@@ -86,7 +86,7 @@ func (b *Backend) Last(kind, name string) map[string]any {
 func writeErr(w http.ResponseWriter, status int, code, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": msg}})
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]any{"code": code, "message": msg}})
 }
 
 func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -110,7 +110,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Body != nil {
 		raw, _ := io.ReadAll(r.Body)
 		if len(raw) > 0 {
-			json.Unmarshal(raw, &body)
+			_ = json.Unmarshal(raw, &body)
 		}
 	}
 	k := key(ns, kind, name)
@@ -129,7 +129,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		for k, v := range b.Status[kind+"/"+name] {
 			out[k] = v
 		}
-		json.NewEncoder(w).Encode(out)
+		_ = json.NewEncoder(w).Encode(out)
 	case "POST":
 		n, _ := body["name"].(string)
 		b.Writes = append(b.Writes, Request{Method: "POST", Kind: kind, Name: n, Body: body})
@@ -139,7 +139,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		b.objects[key(ns, kind, n)] = body
 		w.WriteHeader(201)
-		json.NewEncoder(w).Encode(body)
+		_ = json.NewEncoder(w).Encode(body)
 	case "PUT":
 		b.Writes = append(b.Writes, Request{Method: "PUT", Kind: kind, Name: name, Body: body})
 		if _, ok := b.objects[k]; !ok {
@@ -148,7 +148,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		body["name"] = name
 		b.objects[k] = body
-		json.NewEncoder(w).Encode(body)
+		_ = json.NewEncoder(w).Encode(body)
 	case "DELETE":
 		b.Writes = append(b.Writes, Request{Method: "DELETE", Kind: kind, Name: name})
 		if _, ok := b.objects[k]; !ok {
@@ -156,7 +156,7 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		delete(b.objects, k)
-		io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{}`)
 	default:
 		writeErr(w, 405, "METHOD", "method not allowed")
 	}

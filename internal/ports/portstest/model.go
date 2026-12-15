@@ -23,7 +23,6 @@ type Model struct {
 	mu       sync.Mutex
 	Script   []Reply
 	Requests []ports.ChatRequest
-	n        int
 }
 
 func (m *Model) Stream(ctx context.Context, req ports.ChatRequest, onDelta func(ports.Delta)) (ports.Message, error) {

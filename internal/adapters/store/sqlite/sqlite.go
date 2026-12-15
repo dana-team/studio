@@ -62,32 +62,32 @@ func Open(o Options) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	s := &Store{db: db}
-	if err := s.migrate(); err != nil {
-		db.Close()
+	if err := s.migrate(context.Background()); err != nil {
+		_ = db.Close()
 		return nil, fmt.Errorf("store: migrate: %w", err)
 	}
 	return s, nil
 }
 
-func (s *Store) migrate() error {
-	if _, err := s.db.Exec(`CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)`); err != nil {
+func (s *Store) migrate(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)`); err != nil {
 		return err
 	}
 	var v int
-	if err := s.db.QueryRow(`SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&v); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_version`).Scan(&v); err != nil {
 		return err
 	}
 	for i := v; i < len(migrations); i++ {
-		tx, err := s.db.Begin()
+		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(migrations[i]); err != nil {
-			tx.Rollback()
+		if _, err := tx.ExecContext(ctx, migrations[i]); err != nil {
+			_ = tx.Rollback()
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO schema_version VALUES (?)`, i+1); err != nil {
-			tx.Rollback()
+		if _, err := tx.ExecContext(ctx, `INSERT INTO schema_version VALUES (?)`, i+1); err != nil {
+			_ = tx.Rollback()
 			return err
 		}
 		if err := tx.Commit(); err != nil {
@@ -161,7 +161,7 @@ func (s *Store) apps(ctx context.Context, query string, args ...any) ([]ports.Ap
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ports.App
 	for rows.Next() {
 		a, err := scanApp(rows)
@@ -252,7 +252,7 @@ func (s *Store) StaleSessions(ctx context.Context, lastSeenBefore time.Time) ([]
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ports.Session
 	for rows.Next() {
 		x, err := scanSession(rows)
@@ -271,7 +271,7 @@ func (s *Store) AcquireLock(ctx context.Context, appID, sessionID, owner string,
 	if err != nil {
 		return ports.Lock{}, false, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var cur ports.Lock
 	var exp string
 	err = tx.QueryRowContext(ctx, `SELECT app_id, session_id, owner, expires_at FROM locks WHERE app_id = ?`, appID).
@@ -299,7 +299,7 @@ func (s *Store) ClaimInstance(ctx context.Context, holder string) (string, error
 	if err != nil {
 		return "", err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var prev string
 	if err := tx.QueryRowContext(ctx, `SELECT holder FROM instance WHERE id = 1`).Scan(&prev); err != nil {
 		return "", err
@@ -335,7 +335,7 @@ func (s *Store) StartRound(ctx context.Context, sessionID, request string) (port
 	if err != nil {
 		return ports.Round{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	var running int
 	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM rounds WHERE session_id = ? AND status = ?`, sessionID, ports.RoundRunning).Scan(&running); err != nil {
 		return ports.Round{}, err
@@ -368,7 +368,7 @@ func (s *Store) ListRounds(ctx context.Context, sessionID string) ([]ports.Round
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ports.Round
 	for rows.Next() {
 		var r ports.Round
@@ -398,7 +398,7 @@ func (s *Store) AppendEvent(ctx context.Context, sessionID, eventType string, da
 	if err != nil {
 		return ports.Event{}, err
 	}
-	defer tx.Rollback()
+	defer func() { _ = tx.Rollback() }()
 	e := ports.Event{SessionID: sessionID, Type: eventType, Data: raw, At: time.Now().UTC()}
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) + 1 FROM events WHERE session_id = ?`, sessionID).Scan(&e.Seq); err != nil {
 		return ports.Event{}, err
@@ -414,7 +414,7 @@ func (s *Store) EventsAfter(ctx context.Context, sessionID string, seq int64) ([
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ports.Event
 	for rows.Next() {
 		e := ports.Event{SessionID: sessionID}
@@ -449,7 +449,7 @@ func (s *Store) Overlay(ctx context.Context, sessionID string) (ports.Changes, e
 	if err != nil {
 		return ch, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	for rows.Next() {
 		var path string
 		var content []byte
@@ -516,7 +516,7 @@ func (s *Store) publishes(ctx context.Context, query string, args ...any) ([]por
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 	var out []ports.Publish
 	for rows.Next() {
 		p, err := scanPublish(rows)

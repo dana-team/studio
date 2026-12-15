@@ -24,6 +24,9 @@ import (
 	"github.com/dana-team/studio/internal/ports"
 )
 
+// remoteName is the remote that each working copy fetches from and pushes to.
+const remoteName = "origin"
+
 // session is one in-memory copy of a repository: every branch of the remote
 // under refs/remotes/origin, and no worktree.
 type session struct {
@@ -94,11 +97,11 @@ func (p *Provider) fetch(ctx context.Context, repo ports.Repo) (*session, error)
 	if err != nil {
 		return nil, err
 	}
-	if _, err := r.CreateRemote(&config.RemoteConfig{Name: "origin", URLs: []string{repo.CloneURL}}); err != nil {
+	if _, err := r.CreateRemote(&config.RemoteConfig{Name: remoteName, URLs: []string{repo.CloneURL}}); err != nil {
 		return nil, err
 	}
 	err = r.FetchContext(ctx, &git.FetchOptions{
-		RemoteName: "origin",
+		RemoteName: remoteName,
 		RefSpecs:   []config.RefSpec{"+refs/heads/*:refs/remotes/origin/*"},
 		Auth:       p.auth(),
 		Tags:       git.NoTags,
@@ -114,7 +117,7 @@ func (p *Provider) fetch(ctx context.Context, repo ports.Repo) (*session, error)
 
 // head is the remote branch's commit, or ErrBranchNotFound.
 func (s *session) head(branch string) (*object.Commit, error) {
-	ref, err := s.r.Reference(plumbing.NewRemoteReferenceName("origin", branch), true)
+	ref, err := s.r.Reference(plumbing.NewRemoteReferenceName(remoteName, branch), true)
 	if errors.Is(err, plumbing.ErrReferenceNotFound) {
 		return nil, fmt.Errorf("%s: %w", branch, ports.ErrBranchNotFound)
 	}
@@ -132,7 +135,7 @@ func (s *session) push(ctx context.Context, branch string, hash plumbing.Hash) e
 		return err
 	}
 	err := s.r.PushContext(ctx, &git.PushOptions{
-		RemoteName: "origin",
+		RemoteName: remoteName,
 		RefSpecs:   []config.RefSpec{config.RefSpec(local + ":" + local)},
 		Auth:       s.p.auth(),
 	})
@@ -177,7 +180,7 @@ func (s *session) blob(h plumbing.Hash) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rd.Close()
+	defer func() { _ = rd.Close() }()
 	return io.ReadAll(rd)
 }
 
@@ -276,7 +279,7 @@ func (s *session) writeCommit(tree plumbing.Hash, parents []plumbing.Hash, a por
 
 // ReadTree returns every file of branch and its head commit.
 func (p *Provider) ReadTree(ctx context.Context, repo ports.Repo, branch string) (ports.FileTree, string, error) {
-	ctx, s, done, err := p.open(ctx, repo)
+	_, s, done, err := p.open(ctx, repo)
 	if err != nil {
 		return nil, "", err
 	}

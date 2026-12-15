@@ -47,7 +47,7 @@ func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && strings.HasPrefix(path, "/api/v4/groups/"):
 		full := unescape(strings.TrimPrefix(path, "/api/v4/groups/"))
 		if id, ok := f.groups[full]; ok {
-			fmt.Fprintf(w, `{"id":%d,"full_path":%q}`, id, full)
+			_, _ = fmt.Fprintf(w, `{"id":%d,"full_path":%q}`, id, full)
 			return
 		}
 		w.WriteHeader(404)
@@ -60,39 +60,42 @@ func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		full := parent + body["path"].(string)
+		name, _ := body["path"].(string)
+		full := parent + name
 		f.nextID++
 		f.groups[full] = f.nextID
 		f.posts = append(f.posts, "group "+full)
-		fmt.Fprintf(w, `{"id":%d,"full_path":%q}`, f.nextID, full)
+		_, _ = fmt.Fprintf(w, `{"id":%d,"full_path":%q}`, f.nextID, full)
 	case r.Method == "GET" && path == "/api/v4/users":
 		if r.URL.Query().Get("username") == "alice" {
-			io.WriteString(w, `[{"id":7,"username":"alice","name":"Alice A"}]`)
+			_, _ = io.WriteString(w, `[{"id":7,"username":"alice","name":"Alice A"}]`)
 			return
 		}
-		io.WriteString(w, `[]`)
+		_, _ = io.WriteString(w, `[]`)
 	case r.Method == "GET" && strings.HasPrefix(path, "/api/v4/projects/"):
 		full := unescape(strings.TrimPrefix(path, "/api/v4/projects/"))
 		if f.projects[full] {
-			fmt.Fprintf(w, `{"http_url_to_repo":"https://gitlab/%s.git","web_url":"https://gitlab/%s"}`, full, full)
+			_, _ = fmt.Fprintf(w, `{"http_url_to_repo":"https://gitlab/%s.git","web_url":"https://gitlab/%s"}`, full, full)
 			return
 		}
 		w.WriteHeader(404)
 	case r.Method == "POST" && path == "/api/v4/projects":
 		var parent string
+		nsID, _ := body["namespace_id"].(float64)
 		for p, id := range f.groups {
-			if float64(id) == body["namespace_id"].(float64) {
+			if float64(id) == nsID {
 				parent = p
 			}
 		}
-		full := parent + "/" + body["path"].(string)
+		name, _ := body["path"].(string)
+		full := parent + "/" + name
 		if body["visibility"] != "private" {
 			w.WriteHeader(400)
 			return
 		}
 		f.projects[full] = true
 		f.posts = append(f.posts, "project "+full)
-		fmt.Fprintf(w, `{"http_url_to_repo":"https://gitlab/%s.git","web_url":"https://gitlab/%s"}`, full, full)
+		_, _ = fmt.Fprintf(w, `{"http_url_to_repo":"https://gitlab/%s.git","web_url":"https://gitlab/%s"}`, full, full)
 	default:
 		w.WriteHeader(404)
 	}

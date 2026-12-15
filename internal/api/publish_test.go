@@ -14,14 +14,14 @@ func TestPublishRoutes(t *testing.T) {
 	if code != 202 || body["phase"] != ports.PublishBuilding || body["kind"] != "publish" {
 		t.Fatalf("publish %d %v", code, body)
 	}
-	id := body["id"].(string)
+	id := as[string](body["id"])
 	first := id
 	code, body = doJSON(se.srv, "POST", base+"/sync", "t-alice", "")
 	if code != 202 || body["kind"] != "sync" {
 		t.Fatalf("sync %d %v", code, body)
 	}
-	id = body["id"].(string)
-	if code, body := doJSON(se.srv, "GET", base+"/publishes", "t-alice", ""); code != 200 || len(body["items"].([]any)) != 2 {
+	id = as[string](body["id"])
+	if code, body := doJSON(se.srv, "GET", base+"/publishes", "t-alice", ""); code != 200 || len(as[[]any](body["items"])) != 2 {
 		t.Fatalf("list %d %v", code, body)
 	}
 	se.builder.Statuses = []ports.BuildStatus{{Phase: ports.BuildFailed, Message: "boom", Observed: true}}

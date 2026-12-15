@@ -14,6 +14,9 @@ import (
 	"github.com/dana-team/studio/internal/ports"
 )
 
+// toolWriteFile is the tool that creates or replaces a file; its arguments are streamed.
+const toolWriteFile = "write_file"
+
 const (
 	maxReadBytes  = 256 << 10
 	maxWriteBytes = 1 << 20
@@ -44,7 +47,7 @@ func toolDefs() []ports.ToolDef {
 	return []ports.ToolDef{
 		{Name: "list_files", Description: "List every file of the app.", Parameters: schema(`{"type":"object","properties":{},"additionalProperties":false}`)},
 		{Name: "read_file", Description: "Read one file of the app.", Parameters: schema(`{"type":"object","properties":{` + pathProp + `},"required":["path"],"additionalProperties":false}`)},
-		{Name: "write_file", Description: "Create or replace one file with its full content.", Parameters: schema(`{"type":"object","properties":{` + pathProp + `,"content":{"type":"string","description":"The whole new content of the file"}},"required":["path","content"],"additionalProperties":false}`)},
+		{Name: toolWriteFile, Description: "Create or replace one file with its full content.", Parameters: schema(`{"type":"object","properties":{` + pathProp + `,"content":{"type":"string","description":"The whole new content of the file"}},"required":["path","content"],"additionalProperties":false}`)},
 		{Name: "delete_file", Description: "Delete one file.", Parameters: schema(`{"type":"object","properties":{` + pathProp + `},"required":["path"],"additionalProperties":false}`)},
 		{Name: "run_check", Description: "Run one of the app's checks and see its output.", Parameters: schema(`{"type":"object","properties":{"check":{"type":"string","description":"The check to run, such as typecheck, test or build"}},"required":["check"],"additionalProperties":false}`)},
 		{Name: "add_entity", Description: "Add a data entity to rcs-app.yaml.", Parameters: schema(`{"type":"object","properties":{"name":{"type":"string","description":"PascalCase entity name"},"fields":{"type":"object","description":"Field name to {type, required?, enum?}; type is string, number, boolean, datetime or json","additionalProperties":{"type":"object","properties":{"type":{"type":"string","enum":["string","number","boolean","datetime","json"]},"required":{"type":"boolean"},"enum":{"type":"array","items":{"type":"string"}}},"required":["type"]}}},"required":["name","fields"],"additionalProperties":false}`)},
@@ -87,7 +90,7 @@ func (rn *runner) call(ctx context.Context, tc ports.ToolCall) (string, *finishO
 			out = fileList(rn.files.Tree())
 		case "read_file":
 			out, err = rn.readFile(args.Path)
-		case "write_file":
+		case toolWriteFile:
 			if args.Content == nil {
 				err = bad("content is missing")
 				break

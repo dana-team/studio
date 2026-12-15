@@ -1,0 +1,298 @@
+# CI: Release workflow
+# Triggered when a semver tag (v*.*.*) is pushed. Builds and pushes the studio
+# and workspace Docker images and the Helm chart OCI artifact, then creates a
+# GitHub Release.
+#
+# The studio image packs the ts-react-hono template, which generates its
+# package-lock.json against an npm registry that already has
+# @rcs/sdk@<sdk/package.json version> (docs/deployment.md §4.1 and §4.4). Set
+# the repository variable NPM_REGISTRY to that registry's URL; this workflow
+# does not publish the SDK.
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+
+permissions:
+  contents: write       # create GitHub Release
+  packages: write       # push to GHCR
+  id-token: write       # cosign OIDC signing (optional)
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: dana-team/studio
+  WORKSPACE_IMAGE_NAME: dana-team/studio-workspace
+  CHART_NAME: studio
+  CHART_DIR: deploy/helm/studio
+
+jobs:
+  # ── Run tests before releasing ────────────────────────────────────────────────
+  test:
+    name: Run tests
+    uses: ./.github/workflows/test.yaml
+    with:
+      skip_build_checks: true
+
+  # ── Build & push the studio image ─────────────────────────────────────────────
+  docker:
+    name: Build & push studio image
+    runs-on: ubuntu-latest
+    needs: test
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Check the npm registry is set
+        env:
+          NPM_REGISTRY: ${{ vars.NPM_REGISTRY }}
+        run: |
+          if [ -z "$NPM_REGISTRY" ]; then
+            echo "::error::Set the repository variable NPM_REGISTRY to an npm registry that has @rcs/sdk (docs/deployment.md §4.1)."
+            exit 1
+          fi
+
+      - name: Read the SDK version
+        id: sdk
+        run: echo "version=$(jq -r .version sdk/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=raw,value={{tag}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=sha,prefix=sha-
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: Dockerfile
+          push: true
+          build-args: |
+            SDK_VERSION=${{ steps.sdk.outputs.version }}
+            NPM_REGISTRY=${{ vars.NPM_REGISTRY }}
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=studio
+          cache-to: type=gha,mode=max,scope=studio
+          platforms: linux/amd64
+
+  # ── Build & push the workspace image ──────────────────────────────────────────
+  docker-workspace:
+    name: Build & push workspace image
+    runs-on: ubuntu-latest
+    needs: test
+    outputs:
+      image: ${{ steps.meta.outputs.tags }}
+      digest: ${{ steps.push.outputs.digest }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.WORKSPACE_IMAGE_NAME }}
+          tags: |
+            type=raw,value={{tag}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=semver,pattern={{major}}
+            type=sha,prefix=sha-
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and push
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: workspace/Dockerfile
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha,scope=workspace
+          cache-to: type=gha,mode=max,scope=workspace
+          platforms: linux/amd64
+
+  # ── Publish Helm chart to GHCR OCI registry ───────────────────────────────────
+  helm:
+    name: Package & push Helm chart
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@v5
+        with:
+          version: v3.17.0
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          echo "CHART_VERSION=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+
+      - name: Update Chart.yaml version
+        run: |
+          sed -i "s/^version:.*/version: ${{ steps.version.outputs.CHART_VERSION }}/" ${{ env.CHART_DIR }}/Chart.yaml
+          sed -i "s/^appVersion:.*/appVersion: \"${{ steps.version.outputs.CHART_VERSION }}\"/" ${{ env.CHART_DIR }}/Chart.yaml
+
+      - name: Log in to GHCR
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | \
+          helm registry login ${{ env.REGISTRY }} \
+            --username ${{ github.actor }} \
+            --password-stdin
+
+      - name: Package chart
+        run: |
+          helm package ${{ env.CHART_DIR }} \
+            --version ${{ steps.version.outputs.CHART_VERSION }} \
+            --app-version ${{ steps.version.outputs.CHART_VERSION }} \
+            --destination /tmp/charts/
+
+      - name: Push chart to GHCR OCI
+        run: |
+          helm push /tmp/charts/${{ env.CHART_NAME }}-${{ steps.version.outputs.CHART_VERSION }}.tgz \
+            oci://${{ env.REGISTRY }}/dana-team/helm-charts
+
+  # ── Create GitHub Release ─────────────────────────────────────────────────────
+  release:
+    name: Create GitHub Release
+    runs-on: ubuntu-latest
+    needs: [docker, docker-workspace, helm]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Extract version
+        id: version
+        run: |
+          echo "TAG=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Read the SDK version
+        id: sdk
+        run: echo "version=$(jq -r .version sdk/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Generate changelog from commits since last tag
+        id: changelog
+        run: |
+          PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          if [ -n "$PREV_TAG" ]; then
+            RANGE="${PREV_TAG}..HEAD"
+          else
+            RANGE="HEAD"
+          fi
+
+          ALL=$(git log --no-merges --pretty=format:"%s (%h)" "$RANGE")
+
+          # Each pattern is mutually exclusive — priority order determines bucket
+          SDK_PAT="^(feat|fix|refactor|test|chore)\(sdk\)|^sdk:"
+          HELM_PAT="^(feat|fix|chore)\(helm\)|^helm:"
+          DEPS_PAT="^chore\(deps\)|^build\(deps\)|^bump "
+          CI_PAT="^ci:|^chore\(ci\)|^chore\(release\)|^chore:"
+          DOCS_PAT="^docs:"
+          FEAT_PAT="^feat(\([^)]*\))?:"
+          FIX_PAT="^fix(\([^)]*\))?:"
+
+          emit_section() {
+            local header="$1" pat="$2" exclude="$3"
+            local lines
+            if [ -n "$exclude" ]; then
+              lines=$(printf '%s\n' "$ALL" | grep -iE "$pat" | grep -viE "$exclude" || true)
+            else
+              lines=$(printf '%s\n' "$ALL" | grep -iE "$pat" || true)
+            fi
+            if [ -n "$lines" ]; then
+              echo "### $header"
+              printf '%s\n' "$lines" | sed 's/^/- /'
+              echo ""
+            fi
+          }
+
+          {
+            emit_section "@rcs/sdk"           "$SDK_PAT"  ""
+            emit_section "Features"           "$FEAT_PAT" "$SDK_PAT|$HELM_PAT"
+            emit_section "Bug Fixes"          "$FIX_PAT"  "$SDK_PAT|$HELM_PAT"
+            emit_section "Helm"               "$HELM_PAT" "$SDK_PAT"
+            emit_section "Dependency Updates" "$DEPS_PAT" ""
+            emit_section "CI / Chore"         "$CI_PAT"   "$DEPS_PAT"
+            emit_section "Documentation"      "$DOCS_PAT" ""
+            # Uncategorised
+            CATCHALL=$(printf '%s\n' "$ALL" | grep -viE "$SDK_PAT|$HELM_PAT|$DEPS_PAT|$CI_PAT|$DOCS_PAT|$FEAT_PAT|$FIX_PAT" || true)
+            if [ -n "$CATCHALL" ]; then
+              echo "### Other"
+              printf '%s\n' "$CATCHALL" | sed 's/^/- /'
+            fi
+          } > /tmp/changelog.md
+
+          DELIM="CHANGELOG_$(openssl rand -hex 8)"
+          echo "CHANGELOG<<$DELIM" >> "$GITHUB_OUTPUT"
+          cat /tmp/changelog.md >> "$GITHUB_OUTPUT"
+          echo "$DELIM" >> "$GITHUB_OUTPUT"
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.version.outputs.TAG }}
+          name: "Release ${{ steps.version.outputs.TAG }}"
+          body: |
+            ## studio ${{ steps.version.outputs.TAG }}
+
+            ### Docker images
+            ```
+            docker pull ghcr.io/dana-team/studio:${{ steps.version.outputs.TAG }}
+            docker pull ghcr.io/dana-team/studio-workspace:${{ steps.version.outputs.TAG }}
+            ```
+
+            The studio image's template pins `@rcs/sdk@${{ steps.sdk.outputs.version }}`; publish that version to your npm mirror (docs/deployment.md §4.1).
+
+            ### Helm chart
+            ```bash
+            helm install studio \
+              oci://ghcr.io/dana-team/helm-charts/studio \
+              --version ${{ steps.version.outputs.TAG }} \
+              --set image.repository=ghcr.io/dana-team/studio
+            ```
+
+            docs/deployment.md §8.10 lists the values a real install needs.
+
+            ### What's changed
+            ${{ steps.changelog.outputs.CHANGELOG }}
+          draft: false
+          prerelease: ${{ contains(steps.version.outputs.VERSION, '-') }}

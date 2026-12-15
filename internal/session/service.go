@@ -120,7 +120,7 @@ func New(d Deps) *Service {
 func (s *Service) Close() {
 	s.mu.Lock()
 	s.closed = true
-	var waits []chan struct{}
+	waits := make([]chan struct{}, 0, len(s.running))
 	for _, r := range s.running {
 		r.cancel()
 		waits = append(waits, r.done)
@@ -344,7 +344,7 @@ func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string
 		s.endTakenOver(existing)
 	}
 	if err := s.d.Store.CreateSession(ctx, sess); err != nil {
-		s.d.Store.ReleaseLock(context.Background(), appID, sess.ID)
+		_ = s.d.Store.ReleaseLock(context.Background(), appID, sess.ID)
 		return ports.Session{}, false, err
 	}
 	conflicts, err := s.prepare(ctx, c, &sess, app)
@@ -353,8 +353,8 @@ func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string
 	}
 	if err != nil {
 		sess.Status = ports.SessionFailed
-		s.d.Store.UpdateSession(context.Background(), sess)
-		s.d.Store.ReleaseLock(context.Background(), appID, sess.ID)
+		_ = s.d.Store.UpdateSession(context.Background(), sess)
+		_ = s.d.Store.ReleaseLock(context.Background(), appID, sess.ID)
 		return ports.Session{}, false, err
 	}
 	s.emit(sess.ID, "session.started", map[string]any{"appId": appID, "draftHead": sess.DraftHead}, true)

@@ -25,7 +25,7 @@ var stateRe = regexp.MustCompile(`^[A-Za-z0-9_-]{22,128}$`)
 // so the token never travels in a URL.
 func RegisterAppLogin(srv *Server, svc *session.Service, b ports.LoginBroker) {
 	s := srv.s
-	srv.Engine.GET("/.well-known/jwks.json", func(c *gin.Context) {
+	srv.GET("/.well-known/jwks.json", func(c *gin.Context) {
 		c.Header("Cache-Control", "public, max-age=300")
 		c.Data(http.StatusOK, "application/json", b.JWKS())
 	})
@@ -66,21 +66,8 @@ func RegisterAppLogin(srv *Server, svc *session.Service, b ports.LoginBroker) {
 			return
 		}
 		caller := CallerFrom(c)
-		if !allowed(auth, caller) {
-			if len(auth.AllowedUsers)+len(auth.AllowedGroups) > 0 {
-				abort(c, http.StatusForbidden, "NOT_ALLOWED", "you are not allowed to use this app")
-				return
-			}
-			if err := s.checkNamespace(c, app.Cluster, app.Namespace); err != nil {
-				// Only a refusal means "not allowed"; an outage or an expired
-				// token is reported as what it is.
-				if cappbackend.IsForbidden(err) || cappbackend.IsNotFound(err) {
-					abort(c, http.StatusForbidden, "NOT_ALLOWED", "you are not allowed to use this app")
-				} else {
-					abortErr(c, err)
-				}
-				return
-			}
+		if !allowed(auth, caller) && !s.allowNamespaceUser(c, auth, app) {
+			return
 		}
 		tok, _, err := b.Issue(caller, in.App, in.State, s.now())
 		if err != nil {
@@ -110,4 +97,25 @@ func allowed(a manifest.Auth, c ports.Caller) bool {
 		}
 	}
 	return false
+}
+
+// allowNamespaceUser decides for a caller who is not on the app's allow
+// lists: an app without allow lists is open to whoever can use its namespace.
+// When it refuses, it has already answered the request.
+func (s *server) allowNamespaceUser(c *gin.Context, auth manifest.Auth, app ports.App) bool {
+	if len(auth.AllowedUsers)+len(auth.AllowedGroups) > 0 {
+		abort(c, http.StatusForbidden, "NOT_ALLOWED", "you are not allowed to use this app")
+		return false
+	}
+	if err := s.checkNamespace(c, app.Cluster, app.Namespace); err != nil {
+		// Only a refusal means "not allowed"; an outage or an expired
+		// token is reported as what it is.
+		if cappbackend.IsForbidden(err) || cappbackend.IsNotFound(err) {
+			abort(c, http.StatusForbidden, "NOT_ALLOWED", "you are not allowed to use this app")
+		} else {
+			abortErr(c, err)
+		}
+		return false
+	}
+	return true
 }

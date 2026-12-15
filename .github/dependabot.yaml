@@ -1,0 +1,33 @@
+version: 2
+updates:
+  - package-ecosystem: "gomod"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    labels:
+      - "go dependencies"
+  # One root package-lock.json covers every npm workspace: sdk, workspace and
+  # templates/ts-react-hono.
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+    labels:
+      - "npm dependencies"
+  - package-ecosystem: "github-actions"
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: "monthly"
+    labels:
+      - "ci dependencies"
+  - package-ecosystem: "docker"
+    directories:
+      - "/"
+      - "/workspace"
+      - "/templates/ts-react-hono"
+    schedule:
+      interval: "monthly"
+    labels:
+      - "docker dependencies"

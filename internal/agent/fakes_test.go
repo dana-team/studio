@@ -7,7 +7,6 @@ import (
 	"maps"
 	"slices"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/dana-team/studio/internal/ports"
@@ -68,7 +67,6 @@ func calls(cs ...ports.ToolCall) turn {
 }
 
 type fakeAgent struct {
-	mu    sync.Mutex
 	files map[string][]byte
 	puts  []string
 	dels  []string
@@ -216,7 +214,7 @@ func (h *harness) run(req string) (Result, error) {
 }
 
 func (h *harness) eventTypes() []string {
-	var out []string
+	out := make([]string, 0, len(h.events))
 	for _, e := range h.events {
 		out = append(out, e.typ)
 	}

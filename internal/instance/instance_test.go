@@ -14,7 +14,7 @@ func store(t *testing.T) *sqlite.Store {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { st.Close() })
+	t.Cleanup(func() { _ = st.Close() })
 	return st
 }
 
@@ -31,7 +31,9 @@ func TestClaim_Grace(t *testing.T) {
 	if b.Grace() != TakeoverGrace {
 		t.Fatalf("takeover grace %v", b.Grace())
 	}
-	b.Release(ctx)
+	if err := b.Release(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if c, _ := Claim(ctx, st); c.Grace() != 0 {
 		t.Fatalf("after release grace %v", c.Grace())
 	}

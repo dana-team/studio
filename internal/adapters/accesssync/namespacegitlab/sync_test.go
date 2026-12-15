@@ -29,7 +29,7 @@ func backend(t *testing.T, namespaceJSON string) *cappbackend.Client {
 			w.WriteHeader(404)
 			return
 		}
-		io.WriteString(w, namespaceJSON)
+		_, _ = io.WriteString(w, namespaceJSON)
 	}))
 	t.Cleanup(srv.Close)
 	return cappbackend.New(srv.URL, srv.Client())
@@ -63,34 +63,36 @@ func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && path == "/api/v4/users":
 		u := r.URL.Query().Get("username")
 		if id, ok := f.users[u]; ok {
-			fmt.Fprintf(w, `[{"id":%d,"username":%q,"name":%q}]`, id, u, strings.ToUpper(u))
+			_, _ = fmt.Fprintf(w, `[{"id":%d,"username":%q,"name":%q}]`, id, u, strings.ToUpper(u))
 			return
 		}
-		io.WriteString(w, `[]`)
+		_, _ = io.WriteString(w, `[]`)
 	case r.Method == "GET" && path == group+"/members":
 		if r.URL.Query().Get("page") != "1" {
-			io.WriteString(w, `[]`)
+			_, _ = io.WriteString(w, `[]`)
 			return
 		}
 		var out []map[string]any
 		for u, lvl := range f.members {
 			out = append(out, map[string]any{"id": f.users[u], "username": u, "access_level": lvl})
 		}
-		json.NewEncoder(w).Encode(out)
+		_ = json.NewEncoder(w).Encode(out)
 	case r.Method == "POST" && path == group+"/members":
 		u := byID(fmt.Sprint(body["user_id"]))
-		f.members[u] = int(body["access_level"].(float64))
+		level, _ := body["access_level"].(float64)
+		f.members[u] = int(level)
 		f.calls = append(f.calls, fmt.Sprintf("add %s %d", u, f.members[u]))
 	case r.Method == "PUT" && strings.HasPrefix(path, group+"/members/"):
 		u := byID(strings.TrimPrefix(path, group+"/members/"))
-		f.members[u] = int(body["access_level"].(float64))
+		level, _ := body["access_level"].(float64)
+		f.members[u] = int(level)
 		f.calls = append(f.calls, fmt.Sprintf("update %s %d", u, f.members[u]))
 	case r.Method == "DELETE" && strings.HasPrefix(path, group+"/members/"):
 		u := byID(strings.TrimPrefix(path, group+"/members/"))
 		delete(f.members, u)
 		f.calls = append(f.calls, "remove "+u)
 	case r.Method == "GET" && path == "/api/v4/groups/ldap%2Fteam-a":
-		io.WriteString(w, `{"id":555,"full_path":"ldap/team-a"}`)
+		_, _ = io.WriteString(w, `{"id":555,"full_path":"ldap/team-a"}`)
 	case r.Method == "POST" && path == group+"/share":
 		f.shares = append(f.shares, fmt.Sprintf("%v %v", body["group_id"], body["group_access"]))
 	default:

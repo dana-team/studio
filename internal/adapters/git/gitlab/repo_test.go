@@ -229,7 +229,7 @@ func TestMerge_MissingBranch(t *testing.T) {
 func TestRepoOps_TokenNeverInErrors(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
-		w.Write([]byte("denied for SECRET-123 / b2F1dGgyOlNFQ1JFVC0xMjM="))
+		_, _ = w.Write([]byte("denied for SECRET-123 / b2F1dGgyOlNFQ1JFVC0xMjM="))
 	}))
 	defer srv.Close()
 	p := provider()

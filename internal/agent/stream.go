@@ -46,7 +46,7 @@ func isSpace(b byte) bool { return b == ' ' || b == '\t' || b == '\n' || b == '\
 // Feed takes the next piece of the arguments and returns the path (once
 // known, else "") and the content decoded since the last call.
 func (f *FileStreamer) Feed(delta string) (path, text string) {
-	for i := 0; i < len(delta); i++ {
+	for i := range len(delta) {
 		f.step(delta[i])
 	}
 	n := validPrefix(f.pending)
@@ -85,12 +85,12 @@ func (f *FileStreamer) step(b byte) {
 			f.st = sKey
 		}
 	case sKey:
-		switch {
-		case b == '"':
+		switch b {
+		case '"':
 			f.key = f.key[:0]
 			f.val = &f.key
 			f.st = sKeyStr
-		case b == '}':
+		case '}':
 			f.st = sDone
 		}
 	case sKeyStr:

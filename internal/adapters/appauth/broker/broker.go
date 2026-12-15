@@ -47,7 +47,7 @@ type Broker struct {
 }
 
 func New(publicURL, loginURL string, key ed25519.PrivateKey, ttl time.Duration) *Broker {
-	pub := key.Public().(ed25519.PublicKey)
+	pub, _ := key.Public().(ed25519.PublicKey)
 	b := &Broker{publicURL: strings.TrimRight(publicURL, "/"), loginURL: loginURL, key: key, kid: keyID(pub), ttl: ttl}
 	x, _ := json.Marshal(map[string]any{"keys": []map[string]string{{
 		"kty": "OKP", "crv": "Ed25519", "x": b64raw(pub), "kid": b.kid, "alg": "EdDSA", "use": "sig",

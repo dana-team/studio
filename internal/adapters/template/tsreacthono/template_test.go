@@ -81,7 +81,7 @@ func TestSkeleton_RendersNameRegistryAndImage(t *testing.T) {
 
 func TestSkeleton_UnpackedDirRefused(t *testing.T) {
 	dir := skeletonDir(t)
-	os.Remove(filepath.Join(dir, "package-lock.json"))
+	_ = os.Remove(filepath.Join(dir, "package-lock.json"))
 	_, err := New(Options{Dir: dir, NPMRegistry: "https://npm.example.com/", BaseImage: "node:24"})
 	if err == nil || !strings.Contains(err.Error(), "run scripts/pack-template.mjs") {
 		t.Fatalf("got %v", err)
@@ -159,7 +159,11 @@ func TestCheckContent_PackageScriptsLocked(t *testing.T) {
 	if err := tp.CheckContent("package.json", withDep); err != nil {
 		t.Fatalf("added dependency refused: %v", err)
 	}
-	pkg["scripts"].(map[string]any)["test"] = "true"
+	scripts, ok := pkg["scripts"].(map[string]any)
+	if !ok {
+		t.Fatalf("package.json has no scripts: %v", pkg)
+	}
+	scripts["test"] = "true"
 	cheat, _ := json.Marshal(pkg)
 	if err := tp.CheckContent("package.json", cheat); err == nil || !strings.Contains(err.Error(), "scripts") {
 		t.Fatalf("changed scripts: %v", err)

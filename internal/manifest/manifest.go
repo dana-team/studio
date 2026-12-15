@@ -6,6 +6,7 @@ package manifest
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -16,6 +17,9 @@ import (
 
 	"github.com/dana-team/studio/schema"
 )
+
+// tagStr is the YAML tag of a plain string scalar.
+const tagStr = "!!str"
 
 // Manifest is a validated rcs-app.yaml.
 type Manifest struct {
@@ -151,8 +155,8 @@ func validateSchema(doc any) error {
 	if err == nil {
 		return nil
 	}
-	verr, ok := err.(*jsonschema.ValidationError)
-	if !ok {
+	var verr *jsonschema.ValidationError
+	if !errors.As(err, &verr) {
 		return err
 	}
 	var issues []string
@@ -231,10 +235,10 @@ func SetName(src []byte, name string) ([]byte, error) {
 	}
 	n := mapValue(md, "name")
 	if n == nil {
-		n = &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str"}
-		md.Content = append(md.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: "name"}, n)
+		n = &yaml.Node{Kind: yaml.ScalarNode, Tag: tagStr}
+		md.Content = append(md.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: tagStr, Value: "name"}, n)
 	}
-	n.Value, n.Tag, n.Style = name, "!!str", 0
+	n.Value, n.Tag, n.Style = name, tagStr, 0
 	return encodeValid(root)
 }
 
@@ -258,7 +262,7 @@ func appendTo(src []byte, key string, item any) ([]byte, error) {
 	list := mapValue(spec, key)
 	if list == nil {
 		list = &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
-		spec.Content = append(spec.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, list)
+		spec.Content = append(spec.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: tagStr, Value: key}, list)
 	}
 	var itemNode yaml.Node
 	if err := itemNode.Encode(item); err != nil {

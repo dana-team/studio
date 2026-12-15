@@ -73,7 +73,7 @@ func (c *Client) do(ctx context.Context, token, method, p string, in, out any) e
 	if err != nil {
 		return fmt.Errorf("capp-backend %s %s: %w", method, p, err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
 	if err != nil {
 		return fmt.Errorf("capp-backend %s %s: %w", method, p, err)

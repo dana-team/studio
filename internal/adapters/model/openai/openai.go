@@ -194,7 +194,7 @@ func (p *Provider) open(ctx context.Context, body []byte) (*http.Response, error
 }
 
 func statusError(resp *http.Response) error {
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 	var we wireError
 	msg := strings.TrimSpace(string(b))
@@ -224,7 +224,7 @@ func (p *Provider) Stream(ctx context.Context, req ports.ChatRequest, onDelta fu
 	if err != nil {
 		return ports.Message{}, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 
 	var text strings.Builder
 	calls := map[int]*partialCall{}
@@ -276,7 +276,7 @@ func (p *Provider) Stream(ctx context.Context, req ports.ChatRequest, onDelta fu
 		}
 	}
 	if err := sc.Err(); err != nil && !finished {
-		return ports.Message{}, fmt.Errorf("%w: %v", ports.ErrStreamInterrupted, err)
+		return ports.Message{}, fmt.Errorf("%w: %w", ports.ErrStreamInterrupted, err)
 	}
 	if !finished {
 		return ports.Message{}, ports.ErrStreamInterrupted

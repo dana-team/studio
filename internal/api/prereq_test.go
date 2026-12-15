@@ -29,7 +29,7 @@ func TestPrereqRoutes(t *testing.T) {
 	RegisterPrereq(e, stub)
 	code, body := call(e, "GET", "/api/v1/clusters/c1/namespaces/ns1/prerequisites", "t-alice")
 	items, _ := body["items"].([]any)
-	if code != 200 || len(items) != 1 || items[0].(map[string]any)["message"] != "c1/ns1" {
+	if code != 200 || len(items) != 1 || as[map[string]any](items[0])["message"] != "c1/ns1" {
 		t.Fatalf("GET %d %v", code, body)
 	}
 	code, body = call(e, "POST", "/api/v1/clusters/c1/namespaces/ns1/prerequisites/fix", "t-alice")

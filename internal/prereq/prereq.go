@@ -16,6 +16,12 @@ import (
 	"github.com/dana-team/studio/internal/ports"
 )
 
+// IDs of the two Secret prerequisites.
+const (
+	idRegistrySecret = "registry-secret"
+	idGitSecret      = "git-secret"
+)
+
 // Statuses.
 const (
 	OK      = "ok"
@@ -61,8 +67,8 @@ func (c *Checker) Check(ctx context.Context, caller ports.Caller, cluster, ns st
 		return nil, err
 	}
 	for _, s := range []struct{ id, name, what string }{
-		{"registry-secret", refs.Registry, "image registry credential"},
-		{"git-secret", refs.Git, "git clone credential"},
+		{idRegistrySecret, refs.Registry, "image registry credential"},
+		{idGitSecret, refs.Git, "git clone credential"},
 	} {
 		switch {
 		case err != nil:
@@ -131,7 +137,7 @@ func (c *Checker) Fix(ctx context.Context, caller ports.Caller, cluster, ns stri
 		return nil, err
 	}
 	refs := c.creds.Refs()
-	secretFor := map[string]string{"registry-secret": refs.Registry, "git-secret": refs.Git}
+	secretFor := map[string]string{idRegistrySecret: refs.Registry, idGitSecret: refs.Git}
 	for i := range items {
 		it := &items[i]
 		if it.Status != Missing || !it.Fixable {
@@ -139,7 +145,7 @@ func (c *Checker) Fix(ctx context.Context, caller ports.Caller, cluster, ns stri
 		}
 		var err error
 		switch it.ID {
-		case "registry-secret", "git-secret":
+		case idRegistrySecret, idGitSecret:
 			i := slices.IndexFunc(specs, func(s ports.SecretSpec) bool { return s.Name == secretFor[it.ID] })
 			if i < 0 {
 				return nil, fmt.Errorf("credential provider has no Secret %s", secretFor[it.ID])

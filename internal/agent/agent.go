@@ -201,7 +201,7 @@ type fileStream struct {
 func (rn *runner) streamDelta(streams map[int]*fileStream, dl ports.Delta) {
 	fs := streams[dl.ToolIndex]
 	if fs == nil {
-		if dl.ToolName != "write_file" {
+		if dl.ToolName != toolWriteFile {
 			return
 		}
 		fs = &fileStream{}

@@ -81,14 +81,14 @@ func TestExec_ReturnsResult(t *testing.T) {
 	var cmd string
 	a := agentServer(t, func(w http.ResponseWriter, r *http.Request) {
 		var body struct{ Command string }
-		json.NewDecoder(r.Body).Decode(&body)
+		_ = json.NewDecoder(r.Body).Decode(&body)
 		cmd = body.Command
 		if cmd == "rm" {
 			w.WriteHeader(400)
-			io.WriteString(w, `{"error":"command must be one of: install, typecheck"}`)
+			_, _ = io.WriteString(w, `{"error":"command must be one of: install, typecheck"}`)
 			return
 		}
-		io.WriteString(w, `{"exitCode":2,"output":"error TS2322","timedOut":false}`)
+		_, _ = io.WriteString(w, `{"exitCode":2,"output":"error TS2322","timedOut":false}`)
 	})
 	res, err := a.Exec(context.Background(), "typecheck")
 	if err != nil || cmd != "typecheck" || res.ExitCode != 2 || res.Output != "error TS2322" || res.TimedOut {
@@ -102,7 +102,7 @@ func TestExec_ReturnsResult(t *testing.T) {
 func TestPreviewLink_Absolute(t *testing.T) {
 	var base string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, `{"path":"/_rcs/preview-login?code=abc"}`)
+		_, _ = io.WriteString(w, `{"path":"/_rcs/preview-login?code=abc"}`)
 	}))
 	defer srv.Close()
 	base = srv.URL
@@ -115,8 +115,10 @@ func TestPreviewLink_Absolute(t *testing.T) {
 func TestLogs_Lines(t *testing.T) {
 	a := agentServer(t, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
-		io.WriteString(w, "data: vite ready\n\ndata: GET /api/notes 200\n\n")
-		w.(http.Flusher).Flush()
+		_, _ = io.WriteString(w, "data: vite ready\n\ndata: GET /api/notes 200\n\n")
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
 		<-r.Context().Done()
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -138,7 +140,7 @@ func TestFiles_RoundTrip(t *testing.T) {
 	a := agentServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/_ws/files":
-			json.NewEncoder(w).Encode(map[string]any{"files": []string{"a b/c.ts"}})
+			_ = json.NewEncoder(w).Encode(map[string]any{"files": []string{"a b/c.ts"}})
 		case strings.HasPrefix(r.URL.EscapedPath(), "/_ws/files/"):
 			p := strings.TrimPrefix(r.URL.Path, "/_ws/files/")
 			switch r.Method {
@@ -148,7 +150,7 @@ func TestFiles_RoundTrip(t *testing.T) {
 				w.WriteHeader(204)
 			case "GET":
 				if v, ok := files[p]; ok {
-					io.WriteString(w, v)
+					_, _ = io.WriteString(w, v)
 					return
 				}
 				w.WriteHeader(404)

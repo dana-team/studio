@@ -60,7 +60,7 @@ func (p *Provider) do(ctx context.Context, method, path string, body, out any) e
 	if err != nil {
 		return fmt.Errorf("gitlab: %s %s: %w", method, strings.SplitN(path, "?", 2)[0], p.redact(err))
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
 		return errNotFound
 	}

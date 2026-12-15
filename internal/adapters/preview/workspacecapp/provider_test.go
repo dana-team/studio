@@ -41,7 +41,10 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	const ns = "/api/v1/clusters/c1/namespaces/ns1"
 	var body map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&body)
-	notFound := func() { w.WriteHeader(404); io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"not found"}}`) }
+	notFound := func() {
+		w.WriteHeader(404)
+		_, _ = io.WriteString(w, `{"error":{"code":"NOT_FOUND","message":"not found"}}`)
+	}
 	switch {
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, ns+"/secrets/"):
 		d, ok := f.secrets[strings.TrimPrefix(r.URL.Path, ns+"/secrets/")]
@@ -49,34 +52,36 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			notFound()
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"name": "x", "data": d})
+		_ = json.NewEncoder(w).Encode(map[string]any{"name": "x", "data": d})
 	case r.Method == "POST" && r.URL.Path == ns+"/secrets":
 		d := map[string]string{}
-		for k, v := range body["data"].(map[string]any) {
-			d[k] = v.(string)
+		for k, v := range as[map[string]any](body["data"]) {
+			d[k] = as[string](v)
 		}
-		f.secrets[body["name"].(string)] = d
-		f.posts = append(f.posts, "secret "+body["name"].(string))
+		name := as[string](body["name"])
+		f.secrets[name] = d
+		f.posts = append(f.posts, "secret "+name)
 		w.WriteHeader(201)
-		io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{}`)
 	case r.Method == "GET" && strings.HasPrefix(r.URL.Path, ns+"/capps/"):
 		c, ok := f.capps[strings.TrimPrefix(r.URL.Path, ns+"/capps/")]
 		if !ok {
 			notFound()
 			return
 		}
-		json.NewEncoder(w).Encode(c)
+		_ = json.NewEncoder(w).Encode(c)
 	case r.Method == "POST" && r.URL.Path == ns+"/capps":
 		if f.cappError != "" {
 			w.WriteHeader(403)
-			io.WriteString(w, f.cappError)
+			_, _ = io.WriteString(w, f.cappError)
 			return
 		}
 		body["status"] = map[string]any{"conditions": []any{map[string]any{"type": "Ready", "status": "False", "message": "Revision is pending: 0/1 pods ready"}}}
-		f.capps[body["name"].(string)] = body
-		f.posts = append(f.posts, "capp "+body["name"].(string))
+		name := as[string](body["name"])
+		f.capps[name] = body
+		f.posts = append(f.posts, "capp "+name)
 		w.WriteHeader(201)
-		io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{}`)
 	case r.Method == "PUT" && strings.HasPrefix(r.URL.Path, ns+"/capps/"):
 		name := strings.TrimPrefix(r.URL.Path, ns+"/capps/")
 		if _, ok := f.capps[name]; !ok {
@@ -85,7 +90,7 @@ func (f *fakeBackend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.capps[name] = body
 		f.puts = append(f.puts, body)
-		io.WriteString(w, `{}`)
+		_, _ = io.WriteString(w, `{}`)
 	case r.Method == "DELETE":
 		f.deletes = append(f.deletes, r.URL.Path)
 		notFound()
@@ -106,11 +111,11 @@ func (a *fakeAgent) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	a.tokens.Store(r.Header.Get("Authorization"), true)
 	if r.URL.Path == "/_ws/info" && a.user != nil {
 		u := a.user(a.infoCalls.Add(1))
-		json.NewEncoder(w).Encode(map[string]any{"previewUser": u, "previewGroups": []string{}})
+		_ = json.NewEncoder(w).Encode(map[string]any{"previewUser": u, "previewGroups": []string{}})
 		return
 	}
 	if r.URL.Path == "/_ws/files" && a.ready.Load() {
-		io.WriteString(w, `{"files":[]}`)
+		_, _ = io.WriteString(w, `{"files":[]}`)
 		return
 	}
 	w.WriteHeader(503)
@@ -137,9 +142,9 @@ func setup(t *testing.T, f *fakeBackend, agent *fakeAgent) *Provider {
 
 func envOf(c map[string]any) map[string]map[string]any {
 	out := map[string]map[string]any{}
-	for _, e := range c["env"].([]any) {
-		m := e.(map[string]any)
-		out[m["name"].(string)] = m
+	for _, e := range as[[]any](c["env"]) {
+		m := as[map[string]any](e)
+		out[as[string](m["name"])] = m
 	}
 	return out
 }
@@ -166,8 +171,8 @@ func TestEnsure_CreatesSecretThenCapp(t *testing.T) {
 		t.Fatal("readiness probe did not send the token")
 	}
 	c := f.capps["studio-ws-todo"]
-	scale := c["scaleSpec"].(map[string]any)
-	route := c["routeSpec"].(map[string]any)
+	scale := as[map[string]any](c["scaleSpec"])
+	route := as[map[string]any](c["routeSpec"])
 	if c["image"] != "registry.example.com/studio-workspace:1" || c["containerPort"] != float64(8080) || c["size"] != "medium" ||
 		scale["minReplicas"] != float64(1) || scale["maxReplicas"] != float64(1) ||
 		route["hostname"] != "ws-todo-ns1.apps.example.com" || route["tlsEnabled"] != true {
@@ -175,7 +180,7 @@ func TestEnsure_CreatesSecretThenCapp(t *testing.T) {
 	}
 	env := envOf(c)
 	for _, k := range []string{"WORKSPACE_TOKEN", "RCS_DATA_TOKEN"} {
-		ref := env[k]["valueFrom"].(map[string]any)["secretKeyRef"].(map[string]any)
+		ref := as[map[string]any](as[map[string]any](env[k]["valueFrom"])["secretKeyRef"])
 		if _, plain := env[k]["value"]; plain || ref["name"] != "studio-ws-todo" || ref["key"] != k {
 			t.Fatalf("%s = %v", k, env[k])
 		}
@@ -288,4 +293,11 @@ func TestDestroy_DeletesCappAndSecret404sFine(t *testing.T) {
 	if strings.Join(f.deletes, ",") != "/api/v1/clusters/c1/namespaces/ns1/capps/studio-ws-todo,/api/v1/clusters/c1/namespaces/ns1/secrets/studio-ws-todo" {
 		t.Fatalf("deletes %v", f.deletes)
 	}
+}
+
+// as returns v as a T, or T's zero value when v is not one, so the check that
+// reads it fails instead of the test panicking.
+func as[T any](v any) T {
+	x, _ := v.(T)
+	return x
 }
