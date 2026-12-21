@@ -220,7 +220,7 @@ func TestPublishTracking_AdvancesUnfinished(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	e.builder.Statuses = []ports.BuildStatus{{Observed: true, Revision: "abc123", Phase: ports.BuildSucceeded, LatestImage: "registry.example.com/rcs-apps/c1/ns1/shop:latest"}}
+	e.builder.Statuses = []ports.BuildStatus{{Observed: true, Revision: "abc123", Phase: ports.BuildSucceeded, LatestImage: "registry.example.com/rcs-apps/c1/ns1/shop:abc123"}}
 	e.runtime.Statuses = []ports.RuntimeStatus{{Ready: true, ImageResolved: true}}
 	rep, err := e.runner.Run(ctx, PublishTracking)
 	if err != nil || rep.Done != 1 || rep.Failed != 0 {

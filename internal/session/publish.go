@@ -27,10 +27,11 @@ const (
 	KindSync    = "sync"
 )
 
-// Image is the image ImageBuild pushes for an app and the Capp tracks.
+// Image is the repository ImageBuild pushes an app to and the Capp tracks;
+// each build tags it with the commit it built.
 func (s *Service) Image(ref ports.RepoRef) string {
 	r := s.d.Config.Registry
-	return fmt.Sprintf("%s/%s/%s/%s/%s:latest", r.Host, r.Project, ref.Cluster, ref.Namespace, ref.App)
+	return fmt.Sprintf("%s/%s/%s/%s/%s", r.Host, r.Project, ref.Cluster, ref.Namespace, ref.App)
 }
 
 // Publish merges studio/draft into main, builds main's head and deploys it.
@@ -146,6 +147,10 @@ func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind strin
 	}
 	return p, s.d.Store.CreatePublish(ctx, p)
 }
+
+// clockSkew allows for the cluster's clock running behind studio's when a
+// build's failure time is compared with a publish's start.
+const clockSkew = 2 * time.Second
 
 // visibleAfter: an object a publish created is readable by then. Before,
 // capp-backend may not see it yet, so a missing one is no verdict.
@@ -263,7 +268,9 @@ func (s *Service) PublishStatus(ctx context.Context, c ports.Caller, appID, id s
 		}
 		return ports.Publish{}, err
 	}
-	current := bs.Observed && bs.Revision == p.CommitSHA
+	// A failure from before this publish started is an earlier build's.
+	current := bs.Observed && bs.Revision == p.CommitSHA &&
+		(bs.Since.IsZero() || !bs.Since.Before(p.StartedAt.Add(-clockSkew)))
 	switch {
 	case !current:
 		next.Phase, next.Message = ports.PublishBuilding, "waiting for the build of "+shortSHA(p.CommitSHA)+" to start"

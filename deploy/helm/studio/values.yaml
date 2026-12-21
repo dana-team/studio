@@ -80,7 +80,7 @@ config:
       appHostname: "{app}-{namespace}.apps.cluster-a.example.com"
       workspaceHostname: "studio-ws-{app}-{namespace}.apps.cluster-a.example.com"
 
-  # Image path: <host>/<project>/<cluster>/<namespace>/<app>:latest
+  # Image path: <host>/<project>/<cluster>/<namespace>/<app>, tagged with the commit it was built from
   registry:
     host: registry.example.com
     project: rcs-apps                      # default rcs-apps

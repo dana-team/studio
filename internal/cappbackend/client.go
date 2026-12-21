@@ -17,6 +17,7 @@ import (
 
 	"github.com/dana-team/capp-backend/pkg/api/capps"
 	"github.com/dana-team/capp-backend/pkg/api/cfunc"
+	"github.com/dana-team/capp-backend/pkg/api/imagebuilds"
 	"github.com/dana-team/capp-backend/pkg/api/namespaces"
 	"github.com/dana-team/capp-backend/pkg/api/secrets"
 
@@ -211,18 +212,26 @@ func (c *Client) DeleteFunction(ctx context.Context, caller ports.Caller, cluste
 
 // ── imagebuilds ──
 
-func (c *Client) GetImageBuild(ctx context.Context, caller ports.Caller, cluster, ns, name string) (ImageBuildResponse, error) {
-	return get[ImageBuildResponse](ctx, c, caller.Token, nsPath(cluster, ns, "imagebuilds", name))
+func (c *Client) GetImageBuild(ctx context.Context, caller ports.Caller, cluster, ns, name string) (imagebuilds.Response, error) {
+	return get[imagebuilds.Response](ctx, c, caller.Token, nsPath(cluster, ns, "imagebuilds", name))
 }
 
-func (c *Client) CreateImageBuild(ctx context.Context, caller ports.Caller, cluster, ns string, req ImageBuildRequest) (ImageBuildResponse, error) {
-	return send[ImageBuildResponse](ctx, c, caller.Token, http.MethodPost, nsPath(cluster, ns, "imagebuilds"), req)
+func (c *Client) CreateImageBuild(ctx context.Context, caller ports.Caller, cluster, ns string, req imagebuilds.Request) (imagebuilds.Response, error) {
+	return send[imagebuilds.Response](ctx, c, caller.Token, http.MethodPost, nsPath(cluster, ns, "imagebuilds"), req)
 }
 
-func (c *Client) UpdateImageBuild(ctx context.Context, caller ports.Caller, cluster, ns, name string, req ImageBuildUpdateRequest) (ImageBuildResponse, error) {
-	return send[ImageBuildResponse](ctx, c, caller.Token, http.MethodPut, nsPath(cluster, ns, "imagebuilds", name), req)
+// UpdateImageBuild replaces the ImageBuild's spec. It starts no build.
+func (c *Client) UpdateImageBuild(ctx context.Context, caller ports.Caller, cluster, ns, name string, req imagebuilds.Request) (imagebuilds.Response, error) {
+	return send[imagebuilds.Response](ctx, c, caller.Token, http.MethodPut, nsPath(cluster, ns, "imagebuilds", name), req)
 }
 
 func (c *Client) DeleteImageBuild(ctx context.Context, caller ports.Caller, cluster, ns, name string) error {
 	return c.do(ctx, caller.Token, http.MethodDelete, nsPath(cluster, ns, "imagebuilds", name), nil, nil)
+}
+
+// RebuildImageBuild asks for a build of the ImageBuild's current spec that
+// pushes the output image with tag. capp-backend answers 409 while a
+// request for another tag waits for the operator to take it.
+func (c *Client) RebuildImageBuild(ctx context.Context, caller ports.Caller, cluster, ns, name, tag string) error {
+	return c.do(ctx, caller.Token, http.MethodPost, nsPath(cluster, ns, "imagebuilds", name, "rebuild"), map[string]string{"tag": tag}, nil)
 }

@@ -247,7 +247,7 @@ func (r *Runtime) cappRequest(d ports.Deploy, host string) capps.CappRequest {
 		port = &p
 	}
 	one := int32(1)
-	tag := "latest"
+	tag := d.Revision // the tag the ImageBuild pushes this revision as
 	return capps.CappRequest{
 		Name:          ref.App,
 		ContainerName: container,

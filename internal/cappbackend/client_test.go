@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/dana-team/capp-backend/pkg/api/capps"
+	"github.com/dana-team/capp-backend/pkg/api/imagebuilds"
 
 	"github.com/dana-team/studio/internal/ports"
 )
@@ -129,9 +130,10 @@ func TestClient_EveryRoute(t *testing.T) {
 		{func(c *Client) error { return c.DeleteFunction(ctx, alice, "c1", "ns1", "f") }, "DELETE", ns + "/cfunc/functions/f"},
 		{func(c *Client) error { _, err := c.GetImageBuild(ctx, alice, "c1", "ns1", "b"); return err }, "GET", ns + "/imagebuilds/b"},
 		{func(c *Client) error {
-			_, err := c.UpdateImageBuild(ctx, alice, "c1", "ns1", "b", ImageBuildUpdateRequest{Revision: "abc"})
+			_, err := c.UpdateImageBuild(ctx, alice, "c1", "ns1", "b", imagebuilds.Request{Name: "b"})
 			return err
 		}, "PUT", ns + "/imagebuilds/b"},
+		{func(c *Client) error { return c.RebuildImageBuild(ctx, alice, "c1", "ns1", "b", "abc") }, "POST", ns + "/imagebuilds/b/rebuild"},
 	}
 	for _, cl := range calls {
 		c, rec := server(t, 200, `{"items":[]}`)

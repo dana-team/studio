@@ -30,12 +30,15 @@ type Backend struct {
 	Writes  []Request
 	// Status, when set, is merged into a GET of that kind/name (e.g. "capps/app").
 	Status map[string]map[string]any
+	// Refuse lists statuses to answer, in order, to writes of an action on
+	// an object, keyed "kind/name/action" (e.g. "imagebuilds/app/rebuild").
+	Refuse map[string][]int
 	srv    *httptest.Server
 }
 
 // New starts the fake and returns it with a client for it.
 func New(t *testing.T) (*Backend, *cappbackend.Client) {
-	b := &Backend{objects: map[string]map[string]any{}, Status: map[string]map[string]any{}}
+	b := &Backend{objects: map[string]map[string]any{}, Status: map[string]map[string]any{}, Refuse: map[string][]int{}}
 	b.srv = httptest.NewServer(b)
 	t.Cleanup(b.srv.Close)
 	return b, cappbackend.New(b.srv.URL, b.srv.Client())
@@ -106,6 +109,10 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if len(rest) > 1 {
 		name = rest[1]
 	}
+	action := ""
+	if len(rest) > 2 {
+		action = rest[2]
+	}
 	var body map[string]any
 	if r.Body != nil {
 		raw, _ := io.ReadAll(r.Body)
@@ -115,6 +122,22 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	k := key(ns, kind, name)
 	w.Header().Set("Content-Type", "application/json")
+	if action != "" && r.Method == http.MethodPost {
+		// An action on an object, such as an ImageBuild's rebuild.
+		b.Writes = append(b.Writes, Request{Method: http.MethodPost, Kind: kind, Name: name + "/" + action, Body: body})
+		if _, ok := b.objects[k]; !ok {
+			writeErr(w, 404, "NOT_FOUND", kind+" "+name+" not found")
+			return
+		}
+		if refuse := b.Refuse[kind+"/"+name+"/"+action]; len(refuse) > 0 {
+			b.Refuse[kind+"/"+name+"/"+action] = refuse[1:]
+			writeErr(w, refuse[0], "REFUSED", action+" refused")
+			return
+		}
+		w.WriteHeader(202)
+		_, _ = io.WriteString(w, `{"accepted":true}`)
+		return
+	}
 	switch r.Method {
 	case "GET":
 		obj, ok := b.objects[k]
