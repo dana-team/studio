@@ -8,7 +8,7 @@ Open-source, air-gap friendly app generation for the RCS stack. A user describes
 |---|---|
 | `cmd/studio/`, `internal/` | The studio API (Go): ports in `internal/ports`, adapters in `internal/adapters/<port>/<name>`, chosen by `driver` in the config (`config/studio.example.yaml`) |
 | `schema/` | `rcs-app.schema.json`, the single source of truth for each app's `rcs-app.yaml` |
-| `sdk/` | `@rcs/sdk`: the manifest loader, data API, auth, functions contract and preview helpers used by generated apps |
+| `sdk/` | `@dana-team/sdk`: the manifest loader, data API, auth, functions contract and preview helpers used by generated apps |
 | `templates/` | App skeletons the model edits (`ts-react-hono`) |
 | `workspace/` | The live-preview workspace agent and its image |
 | `Dockerfile` | The studio API image: the binary plus the packed template |

@@ -1,4 +1,4 @@
-// Package manifest parses and validates rcs-app.yaml exactly as @rcs/sdk does:
+// Package manifest parses and validates rcs-app.yaml exactly as @dana-team/sdk does:
 // the shared JSON Schema, then the same code checks. The fixtures in
 // schema/testdata are run by both, so the two cannot drift apart.
 package manifest
@@ -97,7 +97,7 @@ func (e *ValidationError) Error() string {
 }
 
 // reservedFields are on every stored record; prototypeNames would shadow
-// methods every record needs in JavaScript. Both lists match @rcs/sdk.
+// methods every record needs in JavaScript. Both lists match @dana-team/sdk.
 var (
 	reservedFields = []string{"id", "createdAt", "updatedAt"}
 	prototypeNames = []string{

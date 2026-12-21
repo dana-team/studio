@@ -4,7 +4,7 @@ This guide lists everything RCS Studio needs to run, and how to configure each p
 
 | Status of this guide | |
 |---|---|
-| Covers | the app side: `@rcs/sdk`, the `ts-react-hono` template, the workspace image (implementation plan 2) |
+| Covers | the app side: `@dana-team/sdk`, the `ts-react-hono` template, the workspace image (implementation plan 2) |
 | Also | the studio service (plan 3), the login broker and background functions (plan 4). Studio's UI is the RCS console's Studio section (capp-frontend), §8.11. |
 
 Each command below is marked **verified** (run while writing this guide, with the result shown) or **not verified** (needs a cluster or a registry that was not available).
@@ -113,7 +113,7 @@ for (const [path, p] of Object.entries(lock.packages)) {
 console.log([...out].sort().join("\n"));' > npm-mirror-list.txt
 ```
 
-Load the list into your mirror the way your mirror expects, for example by running `npm cache add <name>@<version>` for each line on a connected machine and importing the cache. Also publish **`@rcs/sdk`** to the mirror (§4.1): generated apps install it from there.
+Load the list into your mirror the way your mirror expects, for example by running `npm cache add <name>@<version>` for each line on a connected machine and importing the cache. Mirror **`@dana-team/sdk`** too, at the version the studio image pins (§4.1): it is on the public npm registry, and generated apps install it from your mirror.
 
 Packages a generated app adds later are limited to the allow-list in the template's `AGENTS.md`. Adding a package to that list means mirroring it first.
 
@@ -129,7 +129,7 @@ Go modules are needed only to build the studio image, on a connected machine; `G
 
 | Setting | Names | Where |
 |---|---|---|
-| studio image build arg `NPM_REGISTRY` | the npm mirror the cluster uses: the template's lockfile is generated against it (the other build args are optional, §4.4) | §4.4 |
+| studio image build arg `NPM_REGISTRY` | the registry the template's lockfile is generated against: the public npm registry in a release, whose URLs npm rewrites to the cluster's mirror; name your mirror here only if it is reachable from the build (the other build args are optional, §4.4) | §4.4 |
 | `template.options.baseImage`, `template.options.npmRegistry` | the Node 24 image and npm mirror of every new app: written into its `Dockerfile` (`ARG` defaults) and `.npmrc` | §8.4 |
 | `preview.options.image` | the workspace image | §8.6 |
 | `registry.host` | the registry app images are pushed to and pulled from | §8.9 |
@@ -138,9 +138,9 @@ Go modules are needed only to build the studio image, on a connected machine; `G
 | `model.options.baseURL` | the OpenAI-compatible model endpoint (in the cluster or on your network) | §8.5 |
 | `console.url`, `publicURL` | the console and studio's own URL (app login) | §8.11, §8.12 |
 | Helm `image.repository`, `jobs.fission.image`, `trustedCA` | the studio image, the jobs function's environment image, your internal CA | §8.10, §8.13 |
-| `@rcs/sdk` on the npm mirror | the SDK every app installs | §4.1 |
+| `@dana-team/sdk` on the npm mirror | the SDK every app installs | §4.1 |
 
-The schema reference at the top of each app's `rcs-app.yaml` points into the app's own `node_modules/@rcs/sdk`, so editors validate it offline. The schema's `$id` (`https://github.com/dana-team/studio/...`) is an identifier only: studio and the SDK compile the schema from the file and fetch nothing.
+The schema reference at the top of each app's `rcs-app.yaml` points into the app's own `node_modules/@dana-team/sdk`, so editors validate it offline. The schema's `$id` (`https://github.com/dana-team/studio/...`) is an identifier only: studio and the SDK compile the schema from the file and fetch nothing.
 
 ### 3.6 What still crosses the network
 
@@ -177,26 +177,25 @@ Studio depends on capp-backend, the RCS console (capp-frontend) and container-ap
 
 All commands run from the studio repository root.
 
-### 4.1 `@rcs/sdk`
+### 4.1 `@dana-team/sdk`
 
 ```bash
 npm ci                     # verified
 npm test                   # verified: builds the SDK, then 100 SDK + 30 workspace + 15 template tests pass (studio's UI tests live in capp-frontend)
 npm run build -w sdk       # verified: sdk/dist, including dist/rcs-app.schema.json
-npm pack -w sdk            # rcs-sdk-0.3.1.tgz (dist + package.json)
-npm publish -w sdk --registry "$NPM_REGISTRY"   # not verified (no registry here)
+npm pack -w sdk            # dana-team-sdk-0.3.1.tgz (dist + package.json)
 ```
 
-The package is published as `@rcs/sdk`. The repository's `schema/rcs-app.schema.json` is copied into the package at build time; studio's Go core reads the same file from the repository.
+The package is `@dana-team/sdk`, on the public npm registry. A release (`.github/workflows/release.yaml`) publishes the version in `sdk/package.json` there before it builds the studio image, and skips that step when the version is already published. It publishes with npm trusted publishing, so no token is stored: the package's settings on npmjs.com name `dana-team/studio` and the workflow file `release.yaml` as its trusted publisher. The first version is published by hand, because a package has no settings before it exists. In a disconnected cluster, your npm mirror serves it like any other public package (§3.2). The repository's `schema/rcs-app.schema.json` is copied into the package at build time; studio's Go core reads the same file from the repository.
 
-**Version rule:** the template's `package.json` says `"@rcs/sdk": "*"`. The studio image build packs the template once (the root `Dockerfile`, §4.4, runs it):
+**Version rule:** the template's `package.json` says `"@dana-team/sdk": "*"`. The studio image build packs the template once (the root `Dockerfile`, §4.4, runs it):
 
 ```bash
 node scripts/pack-template.mjs --sdk-version 0.3.1 --registry "$NPM_REGISTRY" \
   --out /opt/studio/templates/ts-react-hono
 ```
 
-It copies `templates/ts-react-hono` without `node_modules`, the top `dist/` and `.data/`, pins `"@rcs/sdk"` to the given version, and runs `npm install --package-lock-only --ignore-scripts` against your mirror. Every app studio creates starts from that `package.json` and `package-lock.json`. So **publish the SDK version to the mirror first, then build the studio image that pins it**: the lockfile step fails when the mirror does not have it. Studio refuses to start with a template folder that has no `package-lock.json` ("template is not packed").
+It copies `templates/ts-react-hono` without `node_modules`, the top `dist/` and `.data/`, pins `"@dana-team/sdk"` to the given version, and runs `npm install --package-lock-only --ignore-scripts` against the registry. Every app studio creates starts from that `package.json` and `package-lock.json`. So **the SDK version must be on that registry before the studio image is built**: the lockfile step fails without it. A release packs against the public npm registry (the repository variable `NPM_REGISTRY` overrides it), so the lockfile names `registry.npmjs.org`, which npm rewrites to whatever registry an app's `.npmrc` configures. Studio refuses to start with a template folder that has no `package-lock.json` ("template is not packed").
 
 ### 4.2 Workspace image
 
@@ -266,10 +265,10 @@ docker push registry.internal/rcs-studio/studio:<version>
 Stages:
 
 1. **`build`** compiles a static binary (`CGO_ENABLED=0`). Verified: the same `go build` outside Docker gives a statically linked binary.
-2. **`template`** runs `scripts/pack-template.mjs` (§4.1) into `/opt/studio/templates/ts-react-hono`. It needs `@rcs/sdk@SDK_VERSION` on the mirror. `--build-arg PACK_SKIP_LOCK=1` skips the lockfile for a local build only; studio refuses to start with that template unless you mount a packed one over it. Verified outside Docker, with `--skip-lock`.
+2. **`template`** runs `scripts/pack-template.mjs` (§4.1) into `/opt/studio/templates/ts-react-hono`. It needs `@dana-team/sdk@SDK_VERSION` on the mirror. `--build-arg PACK_SKIP_LOCK=1` skips the lockfile for a local build only; studio refuses to start with that template unless you mount a packed one over it. Verified outside Docker, with `--skip-lock`.
 3. The **runtime** stage contains only the binary (`/usr/local/bin/studio`) and the template. It runs as user 65532 and listens on 8080. Studio runs no other program: git is go-git in the process, SQLite is pure Go.
 
-The image build args are optional (`GO_IMAGE`, `NODE_IMAGE` and `RUNTIME_IMAGE` default to the public images, and Go uses its public proxy without `GOPROXY`), because the image is built on a connected machine (§3). `NPM_REGISTRY` should name the npm mirror the cluster uses: the template's `package-lock.json` is generated against it. **Verified** with Docker 29.9.3 against the public registries, before those defaults were removed, with `--build-arg PACK_SKIP_LOCK=1` (no mirror holds `@rcs/sdk` there) and the smoke test below with a packed template mounted over the image's. Plan 4 verified that build; plan 3 could only run the stage commands one by one.
+The image build args are optional (`GO_IMAGE`, `NODE_IMAGE` and `RUNTIME_IMAGE` default to the public images, and Go uses its public proxy without `GOPROXY`), because the image is built on a connected machine (§3). `NPM_REGISTRY` names the registry the template's `package-lock.json` is generated against: the public npm registry, or a mirror the build can reach that holds `@dana-team/sdk` (§4.1). **Verified** with Docker 29.9.3 against the public registries, before those defaults were removed, with `--build-arg PACK_SKIP_LOCK=1` (no mirror holds `@dana-team/sdk` there) and the smoke test below with a packed template mounted over the image's. Plan 4 verified that build; plan 3 could only run the stage commands one by one.
 
 **Smoke test:**
 
@@ -500,9 +499,9 @@ Fixed paths in every app: `/_rcs/data` (internal data endpoint, bearer token), `
 | `rcs_login_state` | 32 random bytes (base64url), set before the redirect to login | `HttpOnly; Secure; SameSite=None; Path=/_rcs/auth/callback; Max-Age=600` (in `NODE_ENV=development`: `SameSite=Lax`, not `Secure`). Cleared by the callback. |
 | `rcs_session` | the broker's token for this app | `HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age` = the token's remaining lifetime (`sessionTTL`, §8.12; capped at 400 days) |
 
-The broker page returns the token by an auto-submitted form: `POST /_rcs/auth/callback` with `token`, `state` and `return`. The callback accepts it only when the state cookie is present, equals the form's `state`, and equals the token's `nonce` claim; otherwise it answers 401 with a page "Your login expired" that links back to `return` (SDK 0.3.1; 0.3.0 answered raw JSON), which happens when the login was started again in another tab or the user stayed on the login page over 10 minutes. On success it answers `303` to `return` (a same-site path, else `/`). `GET` on the callback answers 405, so a token never travels in a URL. An API call without a session gets 401 (no redirect): the template's `api()` helper (`web/src/api.ts`) reloads the page once, which goes through login. If a token cannot be checked at all (the JWKS cannot be fetched, no key matches), the app logs `@rcs/sdk/auth: could not check a login token: …`; an expired or invalid token is not logged.
+The broker page returns the token by an auto-submitted form: `POST /_rcs/auth/callback` with `token`, `state` and `return`. The callback accepts it only when the state cookie is present, equals the form's `state`, and equals the token's `nonce` claim; otherwise it answers 401 with a page "Your login expired" that links back to `return` (SDK 0.3.1; 0.3.0 answered raw JSON), which happens when the login was started again in another tab or the user stayed on the login page over 10 minutes. On success it answers `303` to `return` (a same-site path, else `/`). `GET` on the callback answers 405, so a token never travels in a URL. An API call without a session gets 401 (no redirect): the template's `api()` helper (`web/src/api.ts`) reloads the page once, which goes through login. If a token cannot be checked at all (the JWKS cannot be fetched, no key matches), the app logs `@dana-team/sdk/auth: could not check a login token: …`; an expired or invalid token is not logged.
 
-**Cross-origin requests (SDK 0.3.1 and later).** Every app and every workspace preview is served under the same apps domain, so another app's page is *same-site*: `SameSite=Lax` does not keep `rcs_session` off its form posts. With auth enabled (broker or preview mode), the middleware therefore answers `403 {"error":"cross-origin request refused"}` to a `POST`, `PUT`, `PATCH` or `DELETE` whose `Sec-Fetch-Site` is not `same-origin` or `none`, or, from a browser that sends no `Sec-Fetch-Site`, whose `Origin` is not the request's host (`Host` or `X-Forwarded-Host`). A client that sends neither header (not a browser) is let through. `/_rcs/data` and the callback are exempt. An app built with SDK 0.3.0 gets this check when it is upgraded to 0.3.1 (`npm install @rcs/sdk@0.3.1` in the app, then publish).
+**Cross-origin requests (SDK 0.3.1 and later).** Every app and every workspace preview is served under the same apps domain, so another app's page is *same-site*: `SameSite=Lax` does not keep `rcs_session` off its form posts. With auth enabled (broker or preview mode), the middleware therefore answers `403 {"error":"cross-origin request refused"}` to a `POST`, `PUT`, `PATCH` or `DELETE` whose `Sec-Fetch-Site` is not `same-origin` or `none`, or, from a browser that sends no `Sec-Fetch-Site`, whose `Origin` is not the request's host (`Host` or `X-Forwarded-Host`). A client that sends neither header (not a browser) is let through. `/_rcs/data` and the callback are exempt. An app built with SDK 0.3.0 gets this check when it is upgraded to 0.3.1 (`npm install @dana-team/sdk@0.3.1` in the app, then publish).
 
 ### 8.2 Store (`store`, driver `sqlite`)
 
@@ -772,7 +771,7 @@ Studio has no UI of its own. Its pages are the **Studio** section of the RCS con
 Generated apps log their users in through studio (spec D11). Nothing is configured per app.
 
 **The flow:**
-1. A user opens an app without a session. The app (SDK `@rcs/sdk` 0.3.0 or later) sets a short-lived `rcs_login_state` cookie and redirects to the console's `<console.url>/app-login?app=<cluster/namespace/app>&return=<path>&state=<state>`.
+1. A user opens an app without a session. The app (SDK `@dana-team/sdk` 0.3.0 or later) sets a short-lived `rcs_login_state` cookie and redirects to the console's `<console.url>/app-login?app=<cluster/namespace/app>&return=<path>&state=<state>`.
 2. The console's `/app-login` page makes sure the user is logged in to the console (it sends them through the console's login and back), then calls studio's `POST /api/v1/app-login` as them. A user already logged in to the console sees no form: the page only says "Opening the app…".
 3. Studio checks who may use the app:
    - When main's `rcs-app.yaml` lists `spec.auth.allowedUsers` or `allowedGroups`, the lists decide.
@@ -857,8 +856,8 @@ All of this, the chart's Fission objects included, is **to verify on first deplo
 ## 9. Verification after install
 
 1. **Workspace image** (§4.2 smoke test). Run it in the cluster too: create a Capp from the image with `WORKSPACE_TOKEN` set, upload the template tree, open a preview link in a browser, and check that edits hot-reload.
-2. **`@rcs/sdk` from the mirror:** run `npm view @rcs/sdk version --registry "$NPM_REGISTRY"`. It should print the published version.
-3. **Template against the mirror:** in a copy of `templates/ts-react-hono` with `@rcs/sdk` pinned, run `npm install --registry "$NPM_REGISTRY" && npm test && npm run build`. It should pass with no request leaving the mirror.
+2. **`@dana-team/sdk` from the mirror:** run `npm view @dana-team/sdk version --registry "$NPM_REGISTRY"`. It should print the published version.
+3. **Template against the mirror:** in a copy of `templates/ts-react-hono` with `@dana-team/sdk` pinned, run `npm install --registry "$NPM_REGISTRY" && npm test && npm run build`. It should pass with no request leaving the mirror.
 4. **Polling interval:** run `kubectl get cappconfig capp-config -n container-app-operator-system -o jsonpath='{.spec.imageUpdate.pollInterval}'`. It should print `1m`.
 5. **capp-backend identity:** run `curl -H "Authorization: Bearer <token>" https://<backend>/api/v1/auth/whoami`. It should return your username and groups. 501 means the backend is in passthrough mode.
 6. **Studio:** open `publicURL` in a browser. The login page appears; log in with your username and password (or paste a token), and the home page lists your namespaces. Without a browser: `curl -s https://<capp.hostname>/readyz` should print `ok`, and `curl -s -H "Authorization: Bearer <token>" https://<capp.hostname>/api/v1/me` your username.

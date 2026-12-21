@@ -7,7 +7,7 @@ coding agent follows them strictly.
    `rcs-app.yaml`, `test/`. Do not change `scripts/`, `Dockerfile`,
    `tsconfig.json`, `web/vite.config.ts` or the server entry points
    (`server/main.ts`, `server/production.ts`, `server/dev.ts`).
-2. All data access goes through `@rcs/sdk/data` (`data.entity<T>("Name")`).
+2. All data access goes through `@dana-team/sdk/data` (`data.entity<T>("Name")`).
    Do not open files or databases directly, and do not keep data in memory
    between requests.
 3. Declare every entity in `rcs-app.yaml` (PascalCase name, camelCase fields,
@@ -17,7 +17,7 @@ coding agent follows them strictly.
 4. Background and scheduled work is a function: declare it under
    `spec.functions` in `rcs-app.yaml` with `http` or `cron` triggers, write
    `functions/<name>/index.ts` as `export default defineFunction(async (req) => ...)`
-   from `@rcs/sdk/functions`, and run `npm run build` so its bundle is committed.
+   from `@dana-team/sdk/functions`, and run `npm run build` so its bundle is committed.
    A function bundle must stay under 256 KiB.
    - **HTTP functions are public webhooks, not part of the app's API.** In
      production they run on RCS functions at their own URL, with no app login
@@ -35,7 +35,7 @@ coding agent follows them strictly.
    sends the user back through login when the session expires. Keep that file
    as it is.
 7. No new dependencies beyond this list:
-   - runtime: `@rcs/sdk`, `hono`, `@hono/node-server`, `react`, `react-dom`;
+   - runtime: `@dana-team/sdk`, `hono`, `@hono/node-server`, `react`, `react-dom`;
    - development: `vite`, `@vitejs/plugin-react`, `esbuild`, `tsx`,
      `concurrently`, `typescript`, `vitest`, `@types/node`, `@types/react`,
      `@types/react-dom`.

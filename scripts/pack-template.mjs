@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Packs templates/ts-react-hono for the studio image: copies it without
-// build output, pins @rcs/sdk to one version, and generates package-lock.json
+// build output, pins @dana-team/sdk to one version, and generates package-lock.json
 // against the npm mirror, so every generated app starts from the same lockfile.
 //
 //   node scripts/pack-template.mjs --sdk-version 0.3.1 --registry https://npm.example.com/ --out /opt/studio/templates/ts-react-hono
 //
-// --skip-lock skips only the lockfile step (tests; it needs @rcs/sdk published).
+// --skip-lock skips only the lockfile step (tests; it needs @dana-team/sdk published).
 import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
@@ -57,7 +57,7 @@ cpSync(src, out, {
 
 const pkgPath = join(out, "package.json");
 const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
-pkg.dependencies["@rcs/sdk"] = opts["sdk-version"];
+pkg.dependencies["@dana-team/sdk"] = opts["sdk-version"];
 writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");
 
 if (!opts["skip-lock"]) {
@@ -67,4 +67,4 @@ if (!opts["skip-lock"]) {
   });
   if (!existsSync(join(out, "package-lock.json"))) fail("npm did not write package-lock.json");
 }
-console.log(`pack-template: ${out} (@rcs/sdk ${opts["sdk-version"]})`);
+console.log(`pack-template: ${out} (@dana-team/sdk ${opts["sdk-version"]})`);

@@ -8,7 +8,7 @@ import type { DataProvider } from "./types.js";
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
-  if (!value) throw new Error(`@rcs/sdk: ${name} must be set`);
+  if (!value) throw new Error(`@dana-team/sdk: ${name} must be set`);
   return value;
 }
 
@@ -20,7 +20,7 @@ export function providerFromEnv(manifest: Manifest, env: NodeJS.ProcessEnv = pro
     case "http":
       return new HttpProvider(required(env, "RCS_DATA_URL"), required(env, "RCS_DATA_TOKEN"));
     default:
-      throw new Error(`@rcs/sdk: RCS_DATA_PROVIDER must be "sqlite" or "http", got ${JSON.stringify(env.RCS_DATA_PROVIDER)}`);
+      throw new Error(`@dana-team/sdk: RCS_DATA_PROVIDER must be "sqlite" or "http", got ${JSON.stringify(env.RCS_DATA_PROVIDER)}`);
   }
 }
 
@@ -59,7 +59,7 @@ export function mountedEnv(appName: string, root = process.env.RCS_SECRETS_ROOT 
   const [dir] = matches;
   if (dir === undefined) return {};
   if (matches.length > 1) {
-    throw new Error(`@rcs/sdk: the runtime secret ${secret} is mounted more than once: ${matches.join(", ")}`);
+    throw new Error(`@dana-team/sdk: the runtime secret ${secret} is mounted more than once: ${matches.join(", ")}`);
   }
   const env: Record<string, string> = {};
   for (const key of readdirSync(dir)) {

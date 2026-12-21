@@ -3,8 +3,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { serve } from "@hono/node-server";
-import { mountPreviewFunctions } from "@rcs/sdk/dev";
-import { loadManifest } from "@rcs/sdk/manifest";
+import { mountPreviewFunctions } from "@dana-team/sdk/dev";
+import { loadManifest } from "@dana-team/sdk/manifest";
 import { createApp } from "./app";
 
 process.env.RCS_AUTH_MODE ??= "preview";

@@ -3,11 +3,16 @@
 # and workspace Docker images and the Helm chart OCI artifact, then creates a
 # GitHub Release.
 #
-# The studio image packs the ts-react-hono template, which generates its
-# package-lock.json against an npm registry that already has
-# @rcs/sdk@<sdk/package.json version> (docs/deployment.md §4.1 and §4.4). Set
-# the repository variable NPM_REGISTRY to that registry's URL; this workflow
-# does not publish the SDK.
+# It first publishes @dana-team/sdk@<sdk/package.json version> to the public
+# npm registry (skipped when that version is already there), because the
+# studio image packs the ts-react-hono template, whose package-lock.json is
+# generated against the registry that has the SDK (docs/deployment.md §4.1 and
+# §4.4). It publishes with npm trusted publishing (GitHub OIDC, no token):
+# the package's settings on npmjs.com name this repository and this workflow
+# file, release.yaml, as its trusted publisher. The repository variable
+# NPM_REGISTRY overrides the registry the template is packed against; unset,
+# it is https://registry.npmjs.org/, whose lockfile URLs npm rewrites to any
+# mirror an installation configures.
 name: Release
 
 on:
@@ -18,9 +23,11 @@ on:
 permissions:
   contents: write       # create GitHub Release
   packages: write       # push to GHCR
-  id-token: write       # cosign OIDC signing (optional)
+  id-token: write       # npm trusted publishing of the SDK; cosign OIDC signing (optional)
 
 env:
+  NODE_VERSION: "24"
+  NPM_REGISTRY: ${{ vars.NPM_REGISTRY || 'https://registry.npmjs.org/' }}
   REGISTRY: ghcr.io
   IMAGE_NAME: dana-team/studio
   WORKSPACE_IMAGE_NAME: dana-team/studio-workspace
@@ -35,11 +42,55 @@ jobs:
     with:
       skip_build_checks: true
 
+  # ── Publish @dana-team/sdk to npm ─────────────────────────────────────────────
+  sdk:
+    name: Publish @dana-team/sdk
+    runs-on: ubuntu-latest      # trusted publishing needs a GitHub-hosted runner
+    needs: test
+    permissions:
+      contents: read
+      id-token: write           # the OIDC token npm trusts in place of a publish token
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: https://registry.npmjs.org/
+
+      - name: Read the SDK version
+        id: sdk
+        run: echo "version=$(jq -r .version sdk/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Check whether this version is published
+        id: published
+        run: |
+          if npm view "@dana-team/sdk@${{ steps.sdk.outputs.version }}" version --registry https://registry.npmjs.org/ >/dev/null 2>&1; then
+            echo "Already published: @dana-team/sdk@${{ steps.sdk.outputs.version }}"
+            echo "done=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "done=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Trusted publishing needs npm 11.5.1 or later.
+      - name: Update npm
+        if: steps.published.outputs.done != 'true'
+        run: npm install -g npm@^11.5.1
+
+      - name: Build and publish
+        if: steps.published.outputs.done != 'true'
+        run: |
+          npm ci
+          npm run build -w sdk
+          npm publish -w sdk --access public
+
   # ── Build & push the studio image ─────────────────────────────────────────────
   docker:
     name: Build & push studio image
     runs-on: ubuntu-latest
-    needs: test
+    needs: [test, sdk]
     outputs:
       image: ${{ steps.meta.outputs.tags }}
       digest: ${{ steps.push.outputs.digest }}
@@ -47,18 +98,20 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Check the npm registry is set
-        env:
-          NPM_REGISTRY: ${{ vars.NPM_REGISTRY }}
-        run: |
-          if [ -z "$NPM_REGISTRY" ]; then
-            echo "::error::Set the repository variable NPM_REGISTRY to an npm registry that has @rcs/sdk (docs/deployment.md §4.1)."
-            exit 1
-          fi
-
       - name: Read the SDK version
         id: sdk
         run: echo "version=$(jq -r .version sdk/package.json)" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the SDK on the npm registry
+        run: |
+          for i in $(seq 1 30); do
+            if npm view "@dana-team/sdk@${{ steps.sdk.outputs.version }}" version --registry "$NPM_REGISTRY" >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::@dana-team/sdk@${{ steps.sdk.outputs.version }} is not on $NPM_REGISTRY after 5 minutes."
+          exit 1
 
       - name: Log in to GHCR
         uses: docker/login-action@v4
@@ -91,7 +144,7 @@ jobs:
           push: true
           build-args: |
             SDK_VERSION=${{ steps.sdk.outputs.version }}
-            NPM_REGISTRY=${{ vars.NPM_REGISTRY }}
+            NPM_REGISTRY=${{ env.NPM_REGISTRY }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=studio
@@ -246,7 +299,7 @@ jobs:
           }
 
           {
-            emit_section "@rcs/sdk"           "$SDK_PAT"  ""
+            emit_section "@dana-team/sdk"           "$SDK_PAT"  ""
             emit_section "Features"           "$FEAT_PAT" "$SDK_PAT|$HELM_PAT"
             emit_section "Bug Fixes"          "$FIX_PAT"  "$SDK_PAT|$HELM_PAT"
             emit_section "Helm"               "$HELM_PAT" "$SDK_PAT"
@@ -280,7 +333,7 @@ jobs:
             docker pull ghcr.io/dana-team/studio-workspace:${{ steps.version.outputs.TAG }}
             ```
 
-            The studio image's template pins `@rcs/sdk@${{ steps.sdk.outputs.version }}`; publish that version to your npm mirror (docs/deployment.md §4.1).
+            The studio image's template pins [`@dana-team/sdk@${{ steps.sdk.outputs.version }}`](https://www.npmjs.com/package/@dana-team/sdk), published on the public npm registry; a mirror or proxy of it serves it like any other package (docs/deployment.md §4.1).
 
             ### Helm chart
             ```bash

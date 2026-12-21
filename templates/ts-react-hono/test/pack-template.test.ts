@@ -20,7 +20,7 @@ describe("pack-template", () => {
     out = join(mkdtempSync(join(tmpdir(), "pack-")), "t");
     pack("--sdk-version", "0.2.0", "--registry", "https://npm.example.com/", "--out", out, "--skip-lock");
     const pkg = JSON.parse(readFileSync(join(out, "package.json"), "utf8"));
-    expect(pkg.dependencies["@rcs/sdk"]).toBe("0.2.0");
+    expect(pkg.dependencies["@dana-team/sdk"]).toBe("0.2.0");
     for (const f of ["rcs-app.yaml", "Dockerfile", "AGENTS.md", "server/app.ts", "scripts/build-functions.mjs", "test/app.test.ts"]) {
       expect(existsSync(join(out, f)), f).toBe(true);
     }
