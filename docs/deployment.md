@@ -27,7 +27,7 @@ Each command below is marked **verified** (run while writing this guide, with th
         │              │                 │ ImageBuild (image-builder-operator)               │
         ▼              ▼                 └───────────────────────────────────────────────────┘
    capp-backend      GitLab  ◄── app repos rcs-apps/<cluster>/<namespace>/<app>
-   (all cluster      registry ◄── images  rcs-apps/<cluster>/<namespace>/<app>:latest
+   (all cluster      registry ◄── images  rcs-apps/<cluster>/<namespace>/<app>:<commit>
     access)          model API (OpenAI-compatible)
 ```
 
@@ -52,9 +52,9 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 | Kubernetes or OpenShift | Kubernetes ≥ 1.28 | everything | image-builder-operator's floor |
 | Knative Serving | as required by container-app-operator | Capps | |
 | container-app-operator | `main` at `fc644c3` or later (PR #778) | Capp `imageUpdate` (deploy by registry polling) | §5.1 |
-| capp-backend | with `GET /api/v1/auth/whoami` (PR #250) **and** the `imagebuilds` resource (pending, another team) | all cluster access, identity, builds | §5.2 |
+| capp-backend | `main` at `e5642da` or later: `GET /api/v1/auth/whoami` (PR #250) and the `imagebuilds` resource with rebuild requests (PRs #264 and #265) | all cluster access, identity, builds | §5.2 |
 | Fission | the version cfunc supports (capp-backend docs mention v1.27.0) | app functions, background jobs (§8.13) | via capp-backend `resources.cfunc`; the jobs also need studio's namespace labelled `fission.io/enabled=true` under dynamic tenancy |
-| image-builder-operator | `main` | building app images | §5.3 |
+| image-builder-operator | v0.3.0 or later (tagged rebuild requests, PR #77) | building app images | §5.3 |
 | ↳ Tekton Pipelines | v0.68.0 | image-builder-operator | |
 | ↳ Shipwright Build | v0.17.0 | image-builder-operator | |
 | ↳ cert-manager | v1.16.2 | image-builder-operator | |
@@ -343,7 +343,8 @@ config:
         git:
           baseURL: "https://gitlab.internal"   # the GitLab that holds rcs-apps/…; https only
           username: "oauth2"
-  # imagebuilds: enabled once the imagebuilds resource lands (pending)
+    imagebuilds:
+      enabled: true
 secret:
   cfuncGitToken: "<GitLab token with read access to every rcs-apps repo>"
 ```
@@ -383,7 +384,7 @@ Notes:
 
 4. The buildah strategy needs the mirrored buildah image, and the registry must be reachable from build pods.
 
-Studio never uses ImageBuild webhooks (`onCommit`): it triggers a build by setting `spec.source.git.revision` to the merged commit SHA on publish. Do not configure GitLab webhooks for app repos.
+Studio never uses ImageBuild push triggers (`rebuild.mode: OnPush`): on publish it sets `spec.source.git.revision` to the merged commit SHA and asks capp-backend for a rebuild tagged with that SHA. Do not configure GitLab webhooks for app repos.
 
 ### 5.4 NFS for app data
 
@@ -639,7 +640,7 @@ Publishing (`POST …/apps/:app/publish`) merges `studio/draft` into `main` as t
 | Key | Default | Meaning |
 |---|---|---|
 | `registry.host` | required | the registry ImageBuild pushes to and Capps pull from |
-| `registry.project` | `rcs-apps` | image path prefix: `<host>/<project>/<cluster>/<namespace>/<app>:latest` |
+| `registry.project` | `rcs-apps` | image path prefix: `<host>/<project>/<cluster>/<namespace>/<app>:<commit>` |
 | `clusters[].appHostname` | required | the app's public hostname. It must contain `{app}` and `{namespace}`, resolve to the cluster's ingress (wildcard DNS), and be covered by a certificate the Capp operator can issue (`tlsEnabled: true`). Every DNS label must be at most 63 characters; studio refuses app names that would break this. |
 | `nfs.server`, `nfs.exportPath`, `nfs.capacity` | required, required, `1Gi` | app data (§5.4). Studio refuses to start without the first two, as without `registry.host`. |
 | `cfunc.pool` | `studio-node` | the cfunc pool functions run in (§6) |
@@ -647,9 +648,9 @@ Publishing (`POST …/apps/:app/publish`) merges `studio/draft` into `main` as t
 
 What a publish creates or updates, per app, in its namespace:
 
-- **ImageBuild `<app>`** (image-builder-operator): `gitUrl` = the GitLab clone URL, `revision` = `main`'s head, `cloneSecret: studio-git`, `buildFileMode: Present` (the template's Dockerfile), `outputImage` as above, `pushSecret: studio-registry`. A later publish replaces its spec, and the new revision starts a build.
+- **ImageBuild `<app>`** (image-builder-operator): `source.git` with the GitLab clone URL, `revision` = `main`'s head and `cloneSecret: studio-git`; `buildFile.mode: Present` (the template's Dockerfile); `output` with the image repository above and `pushSecret: studio-registry`. A spec change starts no build, so studio then requests a rebuild tagged with the commit SHA, which pushes `<image>:<sha>`. A later publish replaces the spec and requests the next tag; a revision whose image is already built is not built again.
 - **Secret `studio-rt-<app>`**: `RCS_DATA_PROVIDER=http`, `RCS_DATA_URL=http://<app>.<namespace>.svc.cluster.local/_rcs/data`, `RCS_DATA_TOKEN` (32 random bytes), `RCS_APP_ID`. It is created once and never regenerated, so the data token stays the same across publishes. Delete it only together with a restart of the app.
-- **Capp `<app>`**: container `app`; `imageUpdate` tracks `<image>` tag `latest` with `credentialsSecretRef: studio-registry`, so the operator rolls out each new build (§5.3 sets the polling interval). It also gets `imagePullSecrets: [studio-registry]`, `containerPort` from `spec.service.port`, the size, and **`maxReplicas: 1`** (one SQLite writer). The NFS volume `data` is mounted at `/data`, at `<exportPath>/<cluster>/<namespace>/<app>`. The route is `appHostname` with TLS. Env is `spec.service.env` plus the §8.1 variables. A later publish replaces the whole spec.
+- **Capp `<app>`**: container `app`; `imageUpdate` tracks `<image>` at the published commit's tag with `credentialsSecretRef: studio-registry`, so the operator rolls out that build once it is pushed (§5.3 sets the polling interval). It also gets `imagePullSecrets: [studio-registry]`, `containerPort` from `spec.service.port`, the size, and **`maxReplicas: 1`** (one SQLite writer). The NFS volume `data` is mounted at `/data`, at `<exportPath>/<cluster>/<namespace>/<app>`. The route is `appHostname` with TLS. Env is `spec.service.env` plus the §8.1 variables. A later publish replaces the whole spec.
 - **cfunc functions `<app>-<function>`**: one per function in `rcs-app.yaml`. Each gets `pool`, `source {url, ref: <revision>, path: functions/<name>/dist/index.js, build: false}` (the bundle the build check committed), the runtime Secret as a secret volume, and the triggers (`http` with its path and method, `cron` with its schedule). A function removed from `rcs-app.yaml` is deleted on the next publish.
 
 Refused **before anything is pushed or built** (main does not move):
@@ -658,11 +659,11 @@ Refused **before anything is pushed or built** (main does not move):
 - `409 UNRESOLVED_CONFLICTS`: a file of the draft still has the `<<<<<<< studio/draft` … `>>>>>>> main` markers of a merge from `main`;
 - `409 NAME_TAKEN`: the namespace already has a Capp `<app>` that does not track this app's image, an ImageBuild `<app>` that pushes another image, or a function `<app>-<function>` that loads another repository. Studio never replaces a workload it did not create; creating an app with such a name is refused the same way.
 
-If deploying fails after the build has started (a quota, a cfunc error), the answer is the error and the publish is recorded as `failed` with it; functions created before the failure are remembered, so the next publish updates or deletes them. Publishing a revision whose build failed builds it again (studio recreates the ImageBuild, since the same spec would not start a build).
+If deploying fails after the build has started (a quota, a cfunc error), the answer is the error and the publish is recorded as `failed` with it; functions created before the failure are remembered, so the next publish updates or deletes them. Publishing a revision whose build failed builds it again (studio requests another rebuild with the same tag).
 
 **Publish status** (`GET …/apps/:app/publishes/:id`, which the UI polls) moves through these phases:
 
-- `building`, until the ImageBuild reports `Succeeded` for this revision (`Failed` gives `failed` with the build's message);
+- `building`, until the ImageBuild's latest image carries this revision's tag. A failed build run gives `failed` with the build's message, as does an ImageBuild that cannot build at all (`Ready=False`, for example no `ImageBuildPolicy`). The ImageBuild's status does not say which revision a failed run built, so a failure from before the publish started counts as an earlier build's;
 - `deploying`, until the Capp is `Ready`, its image update is resolved, and the digest it runs equals the one the build pushed;
 - `live`.
 

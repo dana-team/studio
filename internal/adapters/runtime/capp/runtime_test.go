@@ -71,7 +71,7 @@ func parse(t *testing.T, src string) *manifest.Manifest {
 
 func deploy(m *manifest.Manifest, rev string, prev ...string) ports.Deploy {
 	return ports.Deploy{Ref: ref, Repo: ports.Repo{Ref: ref, CloneURL: "https://git.example.com/rcs-apps/c1/ns1/shop.git"}, Revision: rev,
-		Manifest: m, Image: "registry.example.com/rcs-apps/c1/ns1/shop:latest", PreviousFunctions: prev}
+		Manifest: m, Image: "registry.example.com/rcs-apps/c1/ns1/shop", PreviousFunctions: prev}
 }
 
 func setup(t *testing.T) (*backendtest.Backend, *Runtime) {
@@ -118,7 +118,7 @@ func TestApply_FirstPublishCreatesAll(t *testing.T) {
 	c := be.Last("capps", "shop")
 	checks := map[string]any{
 		"containerName":    "app",
-		"imageUpdate":      js(map[string]any{"repository": "registry.example.com/rcs-apps/c1/ns1/shop", "credentialsSecretRef": "studio-registry", "tag": "latest"}),
+		"imageUpdate":      js(map[string]any{"repository": "registry.example.com/rcs-apps/c1/ns1/shop", "credentialsSecretRef": "studio-registry", "tag": "abc123"}),
 		"containerPort":    float64(3000),
 		"size":             "small",
 		"scaleSpec":        js(map[string]any{"maxReplicas": 1}),

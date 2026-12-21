@@ -65,7 +65,7 @@ func TestPublish_MergesAndBuildsAtMainHead(t *testing.T) {
 		t.Fatalf("publish %+v", p)
 	}
 	b := e.builder.Specs[0]
-	if b.Revision != main.Head || b.GitURL != a.CloneURL || b.OutputImage != "registry.example.com/rcs-apps/c1/ns1/shop:latest" ||
+	if b.Revision != main.Head || b.GitURL != a.CloneURL || b.OutputImage != "registry.example.com/rcs-apps/c1/ns1/shop" ||
 		b.CloneSecret != "studio-git" || b.PushSecret != "studio-registry" {
 		t.Fatalf("build %+v", b)
 	}
@@ -271,7 +271,14 @@ func TestPublishStatus_Phases(t *testing.T) {
 	}
 
 	p2, _ := e.svc.Publish(ctx, alice, a.ID)
-	e.builder.Statuses = []ports.BuildStatus{{Phase: ports.BuildFailed, Revision: p2.CommitSHA, Observed: true, Message: "npm ci failed"}}
+	// A failure from before the publish started is an earlier build's.
+	e.builder.Statuses = []ports.BuildStatus{{Phase: ports.BuildFailed, Revision: p2.CommitSHA, Observed: true, Message: "old failure",
+		Since: p2.StartedAt.Add(-time.Minute)}}
+	if got, err := e.svc.PublishStatus(ctx, alice, a.ID, p2.ID); err != nil || got.Phase != ports.PublishBuilding {
+		t.Fatalf("earlier failure: %+v %v", got, err)
+	}
+	e.builder.Statuses = []ports.BuildStatus{{Phase: ports.BuildFailed, Revision: p2.CommitSHA, Observed: true, Message: "npm ci failed",
+		Since: p2.StartedAt.Add(time.Second)}}
 	got, err := e.svc.PublishStatus(ctx, alice, a.ID, p2.ID)
 	if err != nil || got.Phase != ports.PublishFailed || got.Message != "npm ci failed" {
 		t.Fatalf("%+v %v", got, err)
@@ -358,7 +365,7 @@ func TestCreateApp_NameTaken409(t *testing.T) {
 	if e.git.Branch(ref("shop"), ports.BranchMain) != nil {
 		t.Fatal("repository created")
 	}
-	if d := e.runtime.Checked; len(d) != 1 || d[0].Image != "registry.example.com/rcs-apps/c1/ns1/shop:latest" || d[0].Manifest != nil {
+	if d := e.runtime.Checked; len(d) != 1 || d[0].Image != "registry.example.com/rcs-apps/c1/ns1/shop" || d[0].Manifest != nil {
 		t.Fatalf("checked %+v", d)
 	}
 }

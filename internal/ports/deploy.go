@@ -35,14 +35,17 @@ type BuildSpec struct {
 }
 
 // BuildStatus is a build's phase and its latest image. Revision is the
-// revision the spec names; Observed reports that the operator has seen the
-// current spec, so Phase is about that revision and not an earlier one.
+// revision the spec names; Observed reports that Phase is about that
+// revision and not an earlier one. A failure the builder cannot tie to a
+// revision is Observed with Since set to when it happened: a failure from
+// before a publish started belongs to an earlier build.
 type BuildStatus struct {
 	Phase       string
 	Message     string
 	LatestImage string
 	Revision    string
 	Observed    bool
+	Since       time.Time
 }
 
 // Builder builds app images (spec D9).
@@ -50,8 +53,8 @@ type Builder interface {
 	// Check refuses with ErrNameTaken when a build of the app's name exists
 	// that is not this app's. It writes nothing.
 	Check(ctx context.Context, caller Caller, spec BuildSpec) error
-	// Ensure starts a build of spec.Revision; a revision whose last build
-	// failed is built again.
+	// Ensure starts a build of spec.Revision, unless that revision's image is
+	// already built; a revision whose last build failed is built again.
 	Ensure(ctx context.Context, caller Caller, spec BuildSpec) error
 	Status(ctx context.Context, caller Caller, ref RepoRef) (BuildStatus, error)
 }
