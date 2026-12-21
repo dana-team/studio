@@ -1,5 +1,5 @@
 // Package schema embeds rcs-app.schema.json, the single source of truth for
-// rcs-app.yaml shared by studio and @rcs/sdk.
+// rcs-app.yaml shared by studio and @dana-team/sdk.
 package schema
 
 import _ "embed"

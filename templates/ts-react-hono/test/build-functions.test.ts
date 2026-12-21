@@ -7,7 +7,7 @@ import { buildFunctions, MAX_BUNDLE_BYTES } from "../scripts/build-functions.mjs
 const templateDir = join(import.meta.dirname, "..");
 let root: string;
 
-// Inside the template, so the bundle resolves @rcs/sdk from its node_modules.
+// Inside the template, so the bundle resolves @dana-team/sdk from its node_modules.
 function fixture(fnSource: string) {
   root = mkdtempSync(join(templateDir, ".test-"));
   writeFileSync(
@@ -34,8 +34,8 @@ afterEach(() => rmSync(root, { recursive: true, force: true }));
 describe("build-functions", () => {
   it("bundles a function into one CJS file under 256 KiB that Fission can call", async () => {
     fixture(`
-import { defineFunction } from "@rcs/sdk/functions";
-import { loadManifest } from "@rcs/sdk/manifest";
+import { defineFunction } from "@dana-team/sdk/functions";
+import { loadManifest } from "@dana-team/sdk/manifest";
 export default defineFunction(async (req) => ({ body: { hi: req.query.name, app: loadManifest().metadata.name } }));
 `);
     await buildFunctions(root);
@@ -51,8 +51,8 @@ export default defineFunction(async (req) => ({ body: { hi: req.query.name, app:
   // validator stay out of the bundle and leave room for the app's own code.
   it("keeps a function that uses data small", async () => {
     fixture(`
-import { defineFunction } from "@rcs/sdk/functions";
-import { data } from "@rcs/sdk/data";
+import { defineFunction } from "@dana-team/sdk/functions";
+import { data } from "@dana-team/sdk/data";
 export default defineFunction(async () => ({ body: await data.entity("Note").list() }));
 `);
     await buildFunctions(root);
@@ -63,8 +63,8 @@ export default defineFunction(async () => ({ body: await data.entity("Note").lis
   // them need Node >= 22.13 on the Fission image for nothing.
   it("does not load node:sqlite when a data function starts", async () => {
     fixture(`
-import { defineFunction } from "@rcs/sdk/functions";
-import { data } from "@rcs/sdk/data";
+import { defineFunction } from "@dana-team/sdk/functions";
+import { data } from "@dana-team/sdk/data";
 export default defineFunction(async () => ({ body: await data.entity("Note").list() }));
 `);
     await buildFunctions(root);
@@ -75,7 +75,7 @@ export default defineFunction(async () => ({ body: await data.entity("Note").lis
 
   it("fails when a bundle is over the limit", async () => {
     fixture(`
-import { defineFunction } from "@rcs/sdk/functions";
+import { defineFunction } from "@dana-team/sdk/functions";
 const big = ${JSON.stringify("x".repeat(300_000))};
 export default defineFunction(async () => ({ body: big.length }));
 `);

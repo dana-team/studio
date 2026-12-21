@@ -39,13 +39,13 @@ const USER_KEY = "rcsUser";
 /** The user the middleware admitted. Throws when it did not run or auth is disabled. */
 export function currentUser(c: Context): User {
   const user = c.get(USER_KEY as never) as User | undefined;
-  if (!user) throw new Error("@rcs/sdk/auth: no user; is rcsAuth() installed and auth enabled?");
+  if (!user) throw new Error("@dana-team/sdk/auth: no user; is rcsAuth() installed and auth enabled?");
   return user;
 }
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
-  if (!value) throw new Error(`@rcs/sdk/auth: ${name} must be set in broker mode`);
+  if (!value) throw new Error(`@dana-team/sdk/auth: ${name} must be set in broker mode`);
   return value;
 }
 
@@ -182,7 +182,7 @@ export function rcsAuth(opts: RcsAuthOptions = {}): MiddlewareHandler {
   }
 
   if (env.RCS_AUTH_MODE !== "broker") {
-    throw new Error(`@rcs/sdk/auth: RCS_AUTH_MODE must be "broker" or "preview", got ${JSON.stringify(env.RCS_AUTH_MODE)}`);
+    throw new Error(`@dana-team/sdk/auth: RCS_AUTH_MODE must be "broker" or "preview", got ${JSON.stringify(env.RCS_AUTH_MODE)}`);
   }
   const issuer = required(env, "RCS_AUTH_ISSUER");
   const appId = required(env, "RCS_APP_ID");
@@ -207,7 +207,7 @@ export function rcsAuth(opts: RcsAuthOptions = {}): MiddlewareHandler {
       // A bad token only means a new login. Anything else (the key set
       // cannot be fetched, no key matches) would log every user out with no
       // trace, so say why.
-      if (!badToken(err)) console.warn("@rcs/sdk/auth: could not check a login token:", err instanceof Error ? err.message : err);
+      if (!badToken(err)) console.warn("@dana-team/sdk/auth: could not check a login token:", err instanceof Error ? err.message : err);
       return undefined;
     }
   }

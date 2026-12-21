@@ -24,12 +24,12 @@ RUN npm run build -w sdk && npm run build -w workspace
 # the app, which may change the template's tree.
 RUN mkdir -p /opt/template /opt/agent/node_modules \
  && cp -a node_modules /opt/template/node_modules \
- && rm -rf /opt/template/node_modules/@rcs /opt/template/node_modules/@rcs-template \
- && mkdir -p /opt/template/node_modules/@rcs/sdk \
- && cp -a sdk/package.json sdk/dist /opt/template/node_modules/@rcs/sdk/ \
+ && rm -rf /opt/template/node_modules/@rcs /opt/template/node_modules/@rcs-template /opt/template/node_modules/@dana-team/sdk \
+ && mkdir -p /opt/template/node_modules/@dana-team/sdk \
+ && cp -a sdk/package.json sdk/dist /opt/template/node_modules/@dana-team/sdk/ \
  && cp -a workspace/package.json workspace/dist /opt/agent/ \
  && npm ls --omit=dev --all --parseable -w workspace \
-    | grep '/node_modules/' | grep -v '/node_modules/@rcs/' \
+    | grep '/node_modules/' | grep -v '/node_modules/@rcs/' | grep -v '/node_modules/@dana-team/sdk' \
     | while read -r dir; do rel="${dir#/src/}"; mkdir -p "/opt/agent/$(dirname "$rel")"; cp -a "$dir" "/opt/agent/$rel"; done \
  && test -f /opt/agent/node_modules/tar/package.json && test -f /opt/agent/node_modules/http-proxy-3/package.json
 

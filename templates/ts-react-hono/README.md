@@ -36,7 +36,7 @@ nothing builds TypeScript there. A bundle may be at most 256 KiB.
 
 ## Data
 
-All data goes through `@rcs/sdk/data`: `data.entity<Note>("Note")` gives
+All data goes through `@dana-team/sdk/data`: `data.entity<Note>("Note")` gives
 `create`, `get`, `list({ where, orderBy, limit, offset })`, `update` and
 `delete`. Every entity must be declared in `rcs-app.yaml`, which also sets field
 types, required fields and enums. Every record has `id`, `createdAt` and `updatedAt`.

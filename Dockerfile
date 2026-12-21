@@ -6,7 +6,7 @@
 #     --build-arg NPM_REGISTRY=https://npm.example.com/ .
 #
 # Packing the template generates its package-lock.json against NPM_REGISTRY,
-# so @rcs/sdk@SDK_VERSION must already be published there (docs/deployment.md
+# so @dana-team/sdk@SDK_VERSION must already be published there (docs/deployment.md
 # §4.1). PACK_SKIP_LOCK=1 skips that step for a local build only: studio
 # refuses to start with a template that has no lockfile, so mount a packed
 # template over /opt/studio/templates/ts-react-hono to run such an image.

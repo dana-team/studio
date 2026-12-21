@@ -1,5 +1,5 @@
-import { currentUser, rcsAuth } from "@rcs/sdk/auth";
-import { data, dataEndpoint, DataValidationError } from "@rcs/sdk/data";
+import { currentUser, rcsAuth } from "@dana-team/sdk/auth";
+import { data, dataEndpoint, DataValidationError } from "@dana-team/sdk/data";
 import { Hono, type Context } from "hono";
 import type { Note } from "../shared/entities";
 

@@ -125,7 +125,7 @@ jobs:
         run: scripts/check-helm.sh
 
   # ── Docker: build check (no push) ───────────────────────────────────────────
-  # The studio image's template stage needs @rcs/sdk on an npm registry to
+  # The studio image's template stage needs @dana-team/sdk on an npm registry to
   # generate the template's lockfile. CI has no such registry, so it skips that
   # step (PACK_SKIP_LOCK=1), as docs/deployment.md §4.4 describes for local
   # builds. The release workflow builds the real image.

@@ -4,7 +4,7 @@
 import { existsSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { loadManifest } from "@rcs/sdk/manifest";
+import { loadManifest } from "@dana-team/sdk/manifest";
 import { build } from "esbuild";
 
 /** cfunc stores function code in a literal of at most 256 KiB. */
@@ -27,7 +27,7 @@ export async function buildFunctions(root = process.cwd()) {
       minify: true,
       legalComments: "none",
       logLevel: "warning",
-      // Functions have no rcs-app.yaml at runtime; @rcs/sdk reads this instead.
+      // Functions have no rcs-app.yaml at runtime; @dana-team/sdk reads this instead.
       define: { "process.env.RCS_MANIFEST_JSON": JSON.stringify(JSON.stringify(manifest)) },
       // Fission's Node runtime calls module.exports; the source has a default export.
       footer: { js: "module.exports=module.exports.default||module.exports;" },
