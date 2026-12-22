@@ -68,6 +68,22 @@ func New(o Options, cfg *config.Config, backend *cappbackend.Client, auth ports.
 	return &Runtime{opts: o, cfg: cfg, backend: backend, auth: auth, refs: refs}
 }
 
+// AppLabel names, on each object studio deploys for an app (its Capp,
+// functions and runtime Secret), the app it belongs to. The console uses it
+// to link an object to its app and to list an app's objects. It is under
+// capp-backend's client label prefix (common.ClientLabelPrefixes).
+const AppLabel = "studio.rcs.dana.io/app"
+
+func appLabels(ref ports.RepoRef) map[string]string { return map[string]string{AppLabel: ref.App} }
+
+// owner says whose an object is by its labels: owned when AppLabel names
+// the app, foreign when it names another, unknown (decided by the caller's
+// older test) when the object predates the label.
+func owner(labels map[string]string, app string) (owned, known bool) {
+	v, ok := labels[AppLabel]
+	return v == app, ok
+}
+
 // SecretName is the app's runtime Secret.
 func SecretName(app string) string { return "studio-rt-" + app }
 
@@ -108,6 +124,9 @@ func (r *Runtime) Check(ctx context.Context, c ports.Caller, d ports.Deploy) err
 	if err := r.ownCapp(ctx, c, d); err != nil && !cappbackend.IsNotFound(err) {
 		return err
 	}
+	if err := r.ownSecret(ctx, c, d.Ref); err != nil && !cappbackend.IsNotFound(err) {
+		return err
+	}
 	if d.Manifest == nil {
 		return nil
 	}
@@ -126,6 +145,13 @@ func (r *Runtime) ownCapp(ctx context.Context, c ports.Caller, d ports.Deploy) e
 	if err != nil {
 		return err
 	}
+	if owned, known := owner(cp.Labels, d.Ref.App); known {
+		if owned {
+			return nil
+		}
+		return fmt.Errorf("%w: Capp %s in %s belongs to the studio app %s; choose another app name", ports.ErrNameTaken, d.Ref.App, d.Ref.Namespace, cp.Labels[AppLabel])
+	}
+	// Published before labels: it is this app's when it tracks its image.
 	if cp.ImageUpdate == nil || cp.ImageUpdate.Repository != imageRepository(d.Image) {
 		return fmt.Errorf("%w: Capp %s exists in %s and does not track this app's image; choose another app name", ports.ErrNameTaken, d.Ref.App, d.Ref.Namespace)
 	}
@@ -139,6 +165,13 @@ func (r *Runtime) ownFunction(ctx context.Context, c ports.Caller, d ports.Deplo
 	if err != nil {
 		return err
 	}
+	if owned, known := owner(f.Labels, d.Ref.App); known {
+		if owned {
+			return nil
+		}
+		return fmt.Errorf("%w: function %s in %s belongs to the studio app %s; rename the function", ports.ErrNameTaken, name, d.Ref.Namespace, f.Labels[AppLabel])
+	}
+	// Published before labels: it is this app's when it loads its repository.
 	if d.Repo.CloneURL == "" || f.Source.URL != d.Repo.CloneURL {
 		return fmt.Errorf("%w: function %s exists in %s and is not this app's; rename the function", ports.ErrNameTaken, name, d.Ref.Namespace)
 	}
@@ -189,11 +222,38 @@ func randomToken() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// ownSecret returns the runtime Secret's read error (not found included), or
+// ErrNameTaken when it is labelled for another app. One without the label
+// predates labels and is this app's: its name is studio's own.
+func (r *Runtime) ownSecret(ctx context.Context, c ports.Caller, ref ports.RepoRef) error {
+	_, err := r.secret(ctx, c, ref)
+	return err
+}
+
+func (r *Runtime) secret(ctx context.Context, c ports.Caller, ref ports.RepoRef) (secrets.SecretResponse, error) {
+	name := SecretName(ref.App)
+	s, err := r.backend.GetSecret(ctx, c, ref.Cluster, ref.Namespace, name)
+	if err != nil {
+		return s, err
+	}
+	if owned, known := owner(s.Labels, ref.App); known && !owned {
+		return s, fmt.Errorf("%w: Secret %s in %s belongs to the studio app %s", ports.ErrNameTaken, name, ref.Namespace, s.Labels[AppLabel])
+	}
+	return s, nil
+}
+
 // ensureSecret creates the runtime Secret once; an existing one is kept, so
-// the data token never changes.
+// the data token never changes. One from before labels gets the app label,
+// with its data unchanged.
 func (r *Runtime) ensureSecret(ctx context.Context, c ports.Caller, ref ports.RepoRef) error {
 	name := SecretName(ref.App)
-	_, err := r.backend.GetSecret(ctx, c, ref.Cluster, ref.Namespace, name)
+	existing, err := r.secret(ctx, c, ref)
+	if err == nil {
+		if _, known := owner(existing.Labels, ref.App); !known {
+			_, err = r.backend.UpdateSecret(ctx, c, ref.Cluster, ref.Namespace, name, secrets.SecretUpdateRequest{Data: existing.Data, Labels: appLabels(ref)})
+		}
+		return err
+	}
 	if !cappbackend.IsNotFound(err) {
 		return err
 	}
@@ -201,7 +261,7 @@ func (r *Runtime) ensureSecret(ctx context.Context, c ports.Caller, ref ports.Re
 	if err != nil {
 		return err
 	}
-	_, err = r.backend.CreateSecret(ctx, c, ref.Cluster, ref.Namespace, secrets.SecretRequest{Name: name, Type: "Opaque", Data: map[string]string{
+	_, err = r.backend.CreateSecret(ctx, c, ref.Cluster, ref.Namespace, secrets.SecretRequest{Name: name, Type: "Opaque", Labels: appLabels(ref), Data: map[string]string{
 		"RCS_DATA_PROVIDER": dataProviderHTTP,
 		"RCS_DATA_URL":      fmt.Sprintf("http://%s.%s.svc.cluster.local/_rcs/data", ref.App, ref.Namespace),
 		tokenKey:            tok,
@@ -250,6 +310,7 @@ func (r *Runtime) cappRequest(d ports.Deploy, host string) capps.CappRequest {
 	tag := d.Revision // the tag the ImageBuild pushes this revision as
 	return capps.CappRequest{
 		Name:          ref.App,
+		Labels:        appLabels(ref),
 		ContainerName: container,
 		ImageUpdate:   &capps.ImageUpdate{Repository: imageRepository(d.Image), CredentialsSecretRef: r.refs.Registry, Tag: &tag},
 		ContainerPort: port,
@@ -284,8 +345,9 @@ func (r *Runtime) applyCapp(ctx context.Context, c ports.Caller, d ports.Deploy,
 func (r *Runtime) applyFunction(ctx context.Context, c ports.Caller, d ports.Deploy, f manifest.Function) error {
 	noBuild := false
 	req := cfunc.FunctionRequest{
-		Name: FunctionName(d.Ref.App, f.Name),
-		Pool: r.cfg.Cfunc.Pool,
+		Name:   FunctionName(d.Ref.App, f.Name),
+		Labels: appLabels(d.Ref),
+		Pool:   r.cfg.Cfunc.Pool,
 		Source: cfunc.FunctionSource{URL: d.Repo.CloneURL, Ref: d.Revision,
 			Path: "functions/" + f.Name + "/dist/index.js", Build: &noBuild},
 		SecretVolumes: []cfunc.SecretVolume{{SecretName: SecretName(d.Ref.App)}},

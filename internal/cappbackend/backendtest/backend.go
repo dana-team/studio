@@ -170,6 +170,12 @@ func (b *Backend) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		body["name"] = name
+		// Like capp-backend: an update without labels keeps the object's.
+		if _, ok := body["labels"]; !ok {
+			if l, ok := b.objects[k]["labels"]; ok {
+				body["labels"] = l
+			}
+		}
 		b.objects[k] = body
 		_ = json.NewEncoder(w).Encode(body)
 	case "DELETE":

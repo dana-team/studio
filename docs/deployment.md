@@ -52,7 +52,7 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 | Kubernetes or OpenShift | Kubernetes ≥ 1.28 | everything | image-builder-operator's floor |
 | Knative Serving | as required by container-app-operator | Capps | |
 | container-app-operator | `main` at `fc644c3` or later (PR #778) | Capp `imageUpdate` (deploy by registry polling) | §5.1 |
-| capp-backend | `main` at `e5642da` or later: `GET /api/v1/auth/whoami` (PR #250) and the `imagebuilds` resource with rebuild requests (PRs #264 and #265) | all cluster access, identity, builds | §5.2 |
+| capp-backend | v1.4.0 or later: `GET /api/v1/auth/whoami` (PR #250), the `imagebuilds` resource with rebuild requests (PRs #264 and #265) and client labels with `?filter=` (PR #254) | all cluster access, identity, builds, app labels (§8.9) | §5.2 |
 | Fission | the version cfunc supports (capp-backend docs mention v1.27.0) | app functions, background jobs (§8.13) | via capp-backend `resources.cfunc`; the jobs also need studio's namespace labelled `fission.io/enabled=true` under dynamic tenancy |
 | image-builder-operator | v0.3.0 or later (tagged rebuild requests, PR #77) | building app images | §5.3 |
 | ↳ Tekton Pipelines | v0.68.0 | image-builder-operator | |
@@ -645,7 +645,7 @@ Publishing (`POST …/apps/:app/publish`) merges `studio/draft` into `main` as t
 | `cfunc.pool` | `studio-node` | the cfunc pool functions run in (§6) |
 | `runtime.options.size` | `small` | the Capp size when `rcs-app.yaml` sets no `spec.service.size` |
 
-What a publish creates or updates, per app, in its namespace:
+What a publish creates or updates, per app, in its namespace. The Secret, the Capp and the functions carry the label **`studio.rcs.dana.io/app: <app>`**. The console uses it to link each object to its app and to list an app's objects (`?filter=labels.studio.rcs.dana.io/app=<app>` on capp-backend's namespaced lists). Studio also decides by it whether an object is its app's (see `409 NAME_TAKEN` below):
 
 - **ImageBuild `<app>`** (image-builder-operator): `source.git` with the GitLab clone URL, `revision` = `main`'s head and `cloneSecret: studio-git`; `buildFile.mode: Present` (the template's Dockerfile); `output` with the image repository above and `pushSecret: studio-registry`. A spec change starts no build, so studio then requests a rebuild tagged with the commit SHA, which pushes `<image>:<sha>`. A later publish replaces the spec and requests the next tag; a revision whose image is already built is not built again.
 - **Secret `studio-rt-<app>`**: `RCS_DATA_PROVIDER=http`, `RCS_DATA_URL=http://<app>.<namespace>.svc.cluster.local/_rcs/data`, `RCS_DATA_TOKEN` (32 random bytes), `RCS_APP_ID`. It is created once and never regenerated, so the data token stays the same across publishes. Delete it only together with a restart of the app.
@@ -656,7 +656,7 @@ Refused **before anything is pushed or built** (main does not move):
 
 - `422 INVALID_APP`: `rcs-app.yaml` does not validate, `spec.auth.enabled: false` (generated apps always require login), or `spec.service.env` names starting with `RCS_` or equal to `PORT`;
 - `409 UNRESOLVED_CONFLICTS`: a file of the draft still has the `<<<<<<< studio/draft` … `>>>>>>> main` markers of a merge from `main`;
-- `409 NAME_TAKEN`: the namespace already has a Capp `<app>` that does not track this app's image, an ImageBuild `<app>` that pushes another image, or a function `<app>-<function>` that loads another repository. Studio never replaces a workload it did not create; creating an app with such a name is refused the same way.
+- `409 NAME_TAKEN`: the namespace already has an object of the app's names that is not this app's. A Capp `<app>`, a function `<app>-<function>` or a Secret `studio-rt-<app>` labelled `studio.rcs.dana.io/app` for another app is not this app's. One without the label predates it: a Capp is this app's when it tracks the app's image, a function when it loads the app's repository, and the Secret always. The next publish adds the label to it (the Secret keeps its data). An ImageBuild `<app>` that pushes another image is refused too. Studio never replaces a workload it did not create; creating an app with such a name is refused the same way.
 
 If deploying fails after the build has started (a quota, a cfunc error), the answer is the error and the publish is recorded as `failed` with it; functions created before the failure are remembered, so the next publish updates or deletes them. Publishing a revision whose build failed builds it again (studio requests another rebuild with the same tag).
 
@@ -953,7 +953,7 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | publish answers 409 `MAIN_CONFLICT` | `main` was changed outside studio in a way that conflicts with the draft | start a session (it merges `main` into the draft) and let the agent resolve it |
 | publish answers 422 `INVALID_APP` | `spec.auth.enabled: false`, or `spec.service.env` sets `RCS_*` or `PORT` | fix `rcs-app.yaml` in a session and publish again |
 | publish answers 409 `UNRESOLVED_CONFLICTS` | a merge from `main` left conflict markers that no round resolved | open a session and ask the agent to resolve the listed files |
-| create or publish answers 409 `NAME_TAKEN` | a Capp, ImageBuild or function of that name exists that studio did not create | choose another app (or function) name, or remove the old workload |
+| create or publish answers 409 `NAME_TAKEN` | a Capp, ImageBuild, function or runtime Secret of that name exists that studio did not create, or that is labelled for another studio app | choose another app (or function) name, or remove the old workload |
 | create, session or publish answers 403 `EDIT_FORBIDDEN` | the user can read the namespace but not change it | ask a namespace admin for edit rights |
 | publish `failed`: "the image build was deleted" or "the app's Capp was deleted" | the ImageBuild or Capp was deleted while the publish was building or deploying (checked from 2 minutes after it started) | publish again; it recreates both |
 | publish stays `building` | the ImageBuild has not observed this revision yet, or the BuildRun is queued | `kubectl get imagebuild <app> -o yaml` (`revision`, conditions) |
