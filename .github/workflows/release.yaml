@@ -3,8 +3,9 @@
 # and workspace Docker images and the Helm chart OCI artifact, then creates a
 # GitHub Release.
 #
-# It first publishes @dana-team/sdk@<sdk/package.json version> to the public
-# npm registry (skipped when that version is already there), because the
+# It first publishes @dana-team/sdk at the release's version (tag v1.2.3 ->
+# 1.2.3; the version in sdk/package.json is not used) to the public npm
+# registry, skipped when that version is already there, because the
 # studio image packs the ts-react-hono template, whose package-lock.json is
 # generated against the registry that has the SDK (docs/deployment.md §4.1 and
 # §4.4). It publishes with npm trusted publishing (GitHub OIDC, no token):
@@ -60,9 +61,9 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
           registry-url: https://registry.npmjs.org/
 
-      - name: Read the SDK version
+      - name: Read the SDK version (the release tag's)
         id: sdk
-        run: echo "version=$(jq -r .version sdk/package.json)" >> "$GITHUB_OUTPUT"
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Check whether this version is published
         id: published
@@ -81,10 +82,15 @@ jobs:
 
       - name: Build and publish
         if: steps.published.outputs.done != 'true'
+        env:
+          VERSION: ${{ steps.sdk.outputs.version }}
         run: |
           npm ci
           npm run build -w sdk
-          npm publish -w sdk --access public
+          npm pkg set version="$VERSION" -w sdk
+          # A prerelease (1.2.3-rc.1) goes out under the "next" dist-tag, so "latest" stays on a release.
+          case "$VERSION" in *-*) TAG=next ;; *) TAG=latest ;; esac
+          npm publish -w sdk --access public --tag "$TAG"
 
   # ── Build & push the studio image ─────────────────────────────────────────────
   docker:
@@ -98,9 +104,9 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Read the SDK version
+      - name: Read the SDK version (the release tag's)
         id: sdk
-        run: echo "version=$(jq -r .version sdk/package.json)" >> "$GITHUB_OUTPUT"
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Wait for the SDK on the npm registry
         run: |
@@ -163,6 +169,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Read the SDK version (the release tag's)
+        id: sdk
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+
       - name: Log in to GHCR
         uses: docker/login-action@v4
         with:
@@ -192,6 +202,8 @@ jobs:
           context: .
           file: workspace/Dockerfile
           push: true
+          build-args: |
+            SDK_VERSION=${{ steps.sdk.outputs.version }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=workspace
@@ -258,9 +270,9 @@ jobs:
           echo "TAG=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
           echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
-      - name: Read the SDK version
+      - name: Read the SDK version (the release tag's)
         id: sdk
-        run: echo "version=$(jq -r .version sdk/package.json)" >> "$GITHUB_OUTPUT"
+        run: echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
 
       - name: Generate changelog from commits since last tag
         id: changelog

@@ -8,6 +8,9 @@ ARG BASE_IMAGE=node:24-alpine
 
 FROM ${BASE_IMAGE} AS build
 ARG NPM_REGISTRY
+# The SDK version this image's template reports: a release passes its own
+# version, the one it publishes the SDK under; unset, sdk/package.json's.
+ARG SDK_VERSION
 WORKDIR /src
 COPY package.json package-lock.json tsconfig.base.json .npmrc ./
 COPY sdk/package.json sdk/
@@ -27,6 +30,7 @@ RUN mkdir -p /opt/template /opt/agent/node_modules \
  && rm -rf /opt/template/node_modules/@rcs /opt/template/node_modules/@rcs-template /opt/template/node_modules/@dana-team/sdk \
  && mkdir -p /opt/template/node_modules/@dana-team/sdk \
  && cp -a sdk/package.json sdk/dist /opt/template/node_modules/@dana-team/sdk/ \
+ && if [ -n "$SDK_VERSION" ]; then (cd /opt/template/node_modules/@dana-team/sdk && npm pkg set version="$SDK_VERSION"); fi \
  && cp -a workspace/package.json workspace/dist /opt/agent/ \
  && npm ls --omit=dev --all --parseable -w workspace \
     | grep '/node_modules/' | grep -v '/node_modules/@rcs/' | grep -v '/node_modules/@dana-team/sdk' \
