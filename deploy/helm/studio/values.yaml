@@ -54,6 +54,12 @@ trustedCA:
   configMap: ""
   key: ca.crt
 
+# The UID studio runs as. Unset, Kubernetes uses the image's 65532 and
+# OpenShift's restricted SCC the first UID of the namespace's range. Set it to
+# the owner of an NFS export you cannot chown; on OpenShift the Capp's
+# ServiceAccount (default) then needs an SCC that allows it, such as nonroot-v2.
+runAsUser: null
+
 resources:
   requests: { cpu: 100m, memory: 256Mi }
   limits: { memory: 1Gi }

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -53,6 +55,9 @@ func Open(o Options) (*Store, error) {
 	if mode != "WAL" && mode != "DELETE" {
 		return nil, fmt.Errorf("store: journalMode must be wal or delete, got %q", o.JournalMode)
 	}
+	if err := checkDir(filepath.Dir(o.Path)); err != nil {
+		return nil, err
+	}
 	q := url.Values{}
 	q.Add("_pragma", "busy_timeout(10000)")
 	q.Add("_pragma", "journal_mode("+mode+")")
@@ -67,6 +72,30 @@ func Open(o Options) (*Store, error) {
 		return nil, fmt.Errorf("store: migrate: %w", err)
 	}
 	return s, nil
+}
+
+// checkDir fails early, naming the directory and the user, when the store's
+// directory is missing or not writable: SQLite itself only says "unable to
+// open database file". SQLite creates the database and its journal next to
+// each other, so the directory itself must be writable. On OpenShift the
+// process runs as the namespace's UID, not the image's 65532.
+func checkDir(dir string) error {
+	who := fmt.Sprintf("uid %d, gid %d", os.Getuid(), os.Getgid())
+	fi, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("store: directory %s: %w (mount the store's volume there)", dir, err)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("store: %s is not a directory", dir)
+	}
+	f, err := os.CreateTemp(dir, ".studio-write-check-*")
+	if err != nil {
+		return fmt.Errorf("store: directory %s is not writable by this process (%s): %w; on NFS, give this user the export directory", dir, who, err)
+	}
+	name := f.Name()
+	_ = f.Close()
+	_ = os.Remove(name)
+	return nil
 }
 
 func (s *Store) migrate(ctx context.Context) error {

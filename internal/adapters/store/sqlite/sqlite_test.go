@@ -3,8 +3,11 @@ package sqlite
 import (
 	"context"
 	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -352,5 +355,28 @@ func TestStaleSessionsAndUnfinished(t *testing.T) {
 	slices.Sort(phases)
 	if !slices.Equal(phases, []string{ports.PublishBuilding, ports.PublishDeploying}) {
 		t.Fatalf("unfinished %v", phases)
+	}
+}
+
+func TestOpen_MissingDirNamesIt(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "not-mounted")
+	_, err := Open(Options{Path: filepath.Join(dir, "studio.db"), JournalMode: "delete"})
+	if err == nil || !strings.Contains(err.Error(), dir) {
+		t.Fatalf("want an error naming %s, got %v", dir, err)
+	}
+}
+
+func TestOpen_ReadOnlyDirNamesTheUser(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root writes to any directory")
+	}
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0o555); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
+	_, err := Open(Options{Path: filepath.Join(dir, "studio.db"), JournalMode: "delete"})
+	if err == nil || !strings.Contains(err.Error(), "not writable") || !strings.Contains(err.Error(), fmt.Sprintf("uid %d", os.Getuid())) {
+		t.Fatalf("want a not-writable error naming the uid, got %v", err)
 	}
 }

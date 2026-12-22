@@ -30,6 +30,9 @@ grep -q 'minReplicas: 1' <<<"$out" || fail "the Capp must not scale to zero"
 grep -q 'journalMode: delete' <<<"$out" || fail "SQLite is on NFS: journalMode must be delete"
 grep -q 'server: nfs.example.com' <<<"$out" || fail "the Capp needs the NFS volume"
 grep -q 'hostname: studio.apps.example.com' <<<"$out" || fail "the Capp's route must use capp.hostname"
+grep -q 'runAsUser:' <<<"$out" && fail "runAsUser is unset by default: the platform picks the UID"
+uid=$(helm template studio "$chart" --namespace rcs-studio "${capp[@]}" --set runAsUser=1000680000)
+grep -q 'runAsUser: 1000680000' <<<"$uid" || fail "runAsUser not rendered into the container's securityContext"
 
 # Without jobs.enabled: no Fission objects and no jobs env.
 for k in Environment Package Function TimeTrigger ServiceAccount ClusterRole; do

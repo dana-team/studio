@@ -286,7 +286,7 @@ curl -s localhost:18080/                  # 404 NOT_FOUND: studio serves no UI (
 docker rm -f studio
 ```
 
-The example config's store path is `/var/lib/studio/studio.db`. The mounted directory must be writable by UID 65532. An image built with `PACK_SKIP_LOCK=1` also needs a packed template mounted at `/opt/studio/templates/ts-react-hono`. Verified outside Docker: the binary with the example config, and with the chart's rendered config, answers `/healthz` 200 and shuts down on SIGTERM.
+The example config's store path is `/var/lib/studio/studio.db`. The mounted directory must be writable by the UID studio runs as: 65532 on Kubernetes, but on OpenShift the restricted SCC runs it as the first UID of the namespace's range (`oc get ns <ns> -o jsonpath='{.metadata.annotations.openshift\.io/sa\.scc\.uid-range}'`), whatever the image says. Studio checks this at startup and names the directory and its UID when it cannot write there. An image built with `PACK_SKIP_LOCK=1` also needs a packed template mounted at `/opt/studio/templates/ts-react-hono`. Verified outside Docker: the binary with the example config, and with the chart's rendered config, answers `/healthz` 200 and shuts down on SIGTERM.
 
 ---
 
@@ -391,8 +391,8 @@ Each generated app stores its data in one SQLite file on NFS, mounted into its m
 
 | Setting | Value |
 |---|---|
-| Export layout | `<export>/<cluster>/<namespace>/<app>/` (studio creates the app directory through the Capp's NFS volume) |
-| Permissions | writable by the UID the app runs as (`node`, UID 1000 in `node:24-alpine`), or `root_squash` off with group-writable directories |
+| Export layout | `<export>/<cluster>/<namespace>/<app>/`. Studio does **not** create this directory: the Capp's NFS volume is a static PV of exactly that path, so create it on the NFS server before the app's first publish, or the app's pod waits on a failed mount (`No such file or directory`). |
+| Permissions | writable by the UID the app runs as: `node`, UID 1000 in `node:24-alpine`, on Kubernetes; on OpenShift, the first UID of the app namespace's range. `root_squash` maps group 0 away, so a group-0-writable directory is not enough. |
 | Locking | the SQLite file uses a rollback journal (`journal_mode=DELETE`, not WAL), with a 10 s busy timeout. It needs working POSIX locks on the export: NFSv4, or NFSv3 with `lockd`. |
 | Capacity | `nfs.capacity` in studio's config (default `1Gi`), the same for every app, requested in the Capp's NFS volume `data` |
 | Mount | `/data` in the main Capp; the database is `/data/app.db` |
@@ -695,10 +695,12 @@ image:
 existingSecret: studio-secrets
 capp:                           # studio's Capp: one replica, never scaled to zero (spec D12)
   hostname: studio.apps.example.com   # its route; publicURL must be https://<this>
-  nfs:                          # SQLite store; writable by UID 65532 (§5.4)
+  nfs:                          # SQLite store; writable by studio's UID (§4.4: 65532, or the namespace's on OpenShift)
     server: nfs.internal
     path: /exports/rcs-studio
     capacity: 1Gi
+# runAsUser: 1001               # only to run as the owner of an export you cannot chown; on
+                                # OpenShift, also: oc adm policy add-scc-to-user nonroot-v2 -z default -n <ns>
 trustedCA:                      # a ConfigMap with your internal CA, if GitLab, capp-backend,
   configMap: ""                 # the model endpoint or the ingress use one
 config:
@@ -745,7 +747,7 @@ kubectl -n rcs-studio get capp studio -w        # until Ready
 
 What it creates:
 
-- a ConfigMap with `studio.yaml`, and a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by UID 65532, and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`. The route serves the API and the JWKS, which is why the chart refuses a `publicURL` other than `https://<capp.hostname>`. The chart also refuses a render without `config.console.url` (§8.11). **Upgrades:** Knative starts the new revision before the old one stops, so for a moment two studio processes share the store. The newest one claims it at startup; the older one notices within 5 seconds and goes on standby (`a newer studio process claimed the store; on standby until stopped`): it cancels its rounds, closes its event streams and answers `503 STANDBY` to everything but `/healthz` until Knative stops it. It does not exit, because the container would restart and claim the store back. The newer one holds back new rounds for 40 seconds (`STARTING`, 503) so the older one can stop its own. NFS locking must work (§5.4) for that overlap to be safe.
+- a ConfigMap with `studio.yaml`, and a Capp with `minReplicas = maxReplicas = 1` and route `capp.hostname` with TLS. The store is on the NFS volume `capp.nfs.server:capp.nfs.path`, which must be writable by the UID studio runs as (65532, or on OpenShift the namespace's first UID, §4.4), and the chart sets `store.options.journalMode: delete` because WAL is unsafe on NFS. The Capp's request timeout is 600 s (Knative's default maximum), so the event stream reconnects every 10 minutes and resumes from `Last-Event-ID`. The route serves the API and the JWKS, which is why the chart refuses a `publicURL` other than `https://<capp.hostname>`. The chart also refuses a render without `config.console.url` (§8.11). **Upgrades:** Knative starts the new revision before the old one stops, so for a moment two studio processes share the store. The newest one claims it at startup; the older one notices within 5 seconds and goes on standby (`a newer studio process claimed the store; on standby until stopped`): it cancels its rounds, closes its event streams and answers `503 STANDBY` to everything but `/healthz` until Knative stops it. It does not exit, because the container would restart and claim the store back. The newer one holds back new rounds for 40 seconds (`STARTING`, 503) so the older one can stop its own. NFS locking must work (§5.4) for that overlap to be safe.
 - with `jobs.enabled: true`: the background jobs' Fission function, its three TimeTriggers, and studio's service identity (§8.13).
 
 **Network egress from the studio pod:** capp-backend, GitLab (API and git over HTTPS), the model endpoint, and every `workspaceHostname` (studio calls the workspace agent through the ingress). Studio does not reach the registry or the npm mirror at runtime.
@@ -958,7 +960,8 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | publish `failed`: "the image build was deleted" or "the app's Capp was deleted" | the ImageBuild or Capp was deleted while the publish was building or deploying (checked from 2 minutes after it started) | publish again; it recreates both |
 | publish stays `building` | the ImageBuild has not observed this revision yet, or the BuildRun is queued | `kubectl get imagebuild <app> -o yaml` (`revision`, conditions) |
 | studio pod fails to start with `template … is not packed` | the image was built with `PACK_SKIP_LOCK=1`, or the template folder was replaced | rebuild the image with the SDK on the mirror (§4.4) |
-| studio pod fails with a `store:` or `database is locked` error | the NFS export is not writable by UID 65532, or `journalMode` is `wal` | fix the export permissions; the chart forces `delete` |
+| studio pod fails with `store: directory … is not writable by this process (uid N, …)`, or an older image with `unable to open database file` | the NFS export is not writable by the UID studio runs as (on OpenShift the namespace's UID, not 65532) | on the NFS server, `chown N` the export directory (or the export's `anonuid` under `all_squash`) |
+| studio pod fails with `database is locked` | NFS locking unavailable, or `journalMode` is `wal` | NFSv4 or NFSv3 with `lockd`; the chart forces `delete` |
 | a job's log line shows `401` | `STUDIO_JOBS_TOKEN` in studio and in the function's Secret differ, or studio was not restarted after the Secret changed | both read `studio-jobs-token`; restart studio's Capp (bump the revision) after changing it |
 | jobs never run: no `studio job` lines in the Fission pool's log | studio's namespace lacks `fission.io/enabled=true` under dynamic tenancy, or the TimeTriggers were not admitted | label the namespace (§8.13) and check `kubectl -n rcs-studio get timetriggers` |
 | a job answers `JOB_FAILED` with `studio's service credential` | `STUDIO_SERVICE_TOKEN` is rejected by capp-backend (wrong auth mode, or the token Secret is empty) | check `studio-jobs-sa-token` has a `token`, and capp-backend forwards Kubernetes tokens (§8.13) |

@@ -100,6 +100,9 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
     allowPrivilegeEscalation: false
     readOnlyRootFilesystem: true
     runAsNonRoot: true
+    {{- with .Values.runAsUser }}
+    runAsUser: {{ . }}
+    {{- end }}
     capabilities: { drop: [ALL] }
 {{- end -}}
 
