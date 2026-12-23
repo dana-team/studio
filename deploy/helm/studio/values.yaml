@@ -75,6 +75,8 @@ config:
 
   # Clusters studio deploys to (names as capp-backend knows them).
   # {app} and {namespace} are substituted; each DNS label must stay <= 63 chars.
+  # Both must be the hostnames Knative gives the Capps: <app> for appHostname,
+  # studio-ws-<app> for workspaceHostname.
   clusters:
     - name: cluster-a
       appHostname: "{app}-{namespace}.apps.cluster-a.example.com"

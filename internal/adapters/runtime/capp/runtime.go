@@ -192,7 +192,7 @@ func (r *Runtime) Apply(ctx context.Context, c ports.Caller, d ports.Deploy) (po
 		return ports.DeployResult{}, fmt.Errorf("runtime Secret: %w", err)
 	}
 	host := cl.AppHost(d.Ref.App, d.Ref.Namespace)
-	if err := r.applyCapp(ctx, c, d, r.cappRequest(d, host)); err != nil {
+	if err := r.applyCapp(ctx, c, d, r.cappRequest(d)); err != nil {
 		return ports.DeployResult{}, fmt.Errorf("deploy Capp %s: %w", d.Ref.App, err)
 	}
 	var names []string
@@ -281,7 +281,7 @@ func imageRepository(image string) string {
 	return image
 }
 
-func (r *Runtime) cappRequest(d ports.Deploy, host string) capps.CappRequest {
+func (r *Runtime) cappRequest(d ports.Deploy) capps.CappRequest {
 	m, ref := d.Manifest, d.Ref
 	env := make([]capps.EnvVar, 0, len(m.Spec.Service.Env))
 	for _, e := range m.Spec.Service.Env {
@@ -308,6 +308,8 @@ func (r *Runtime) cappRequest(d ports.Deploy, host string) capps.CappRequest {
 	}
 	one := int32(1)
 	tag := d.Revision // the tag the ImageBuild pushes this revision as
+	// No RouteSpec: Knative already serves the app on its default hostname, and
+	// a route for that same name conflicts with the Capp webhooks.
 	return capps.CappRequest{
 		Name:          ref.App,
 		Labels:        appLabels(ref),
@@ -321,7 +323,6 @@ func (r *Runtime) cappRequest(d ports.Deploy, host string) capps.CappRequest {
 		NFSVolumes: []capps.NFSVolume{{Name: "data", Server: r.cfg.NFS.Server, Capacity: r.cfg.NFS.Capacity,
 			Path: path.Join(r.cfg.NFS.ExportPath, ref.Cluster, ref.Namespace, ref.App)}},
 		VolumeMounts:     []capps.VolumeMount{{Name: "data", MountPath: dataPath}},
-		RouteSpec:        &capps.RouteSpec{Hostname: host, TLSEnabled: true},
 		ImagePullSecrets: []string{r.refs.Registry},
 	}
 }

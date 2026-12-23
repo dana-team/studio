@@ -105,7 +105,9 @@ func (p *Provider) secret(ctx context.Context, caller ports.Caller, ref ports.Re
 	return tok, nil
 }
 
-func (p *Provider) cappRequest(spec ports.WorkspaceSpec, host string) capps.CappRequest {
+// cappRequest sets no routeSpec: Knative already serves the workspace on its
+// default hostname, and a route for that same name conflicts with the Capp webhooks.
+func (p *Provider) cappRequest(spec ports.WorkspaceSpec) capps.CappRequest {
 	name := Name(spec.Ref.App)
 	one, port := int32(1), int32(8080)
 	fromSecret := func(key string) capps.EnvVar {
@@ -117,7 +119,6 @@ func (p *Provider) cappRequest(spec ports.WorkspaceSpec, host string) capps.Capp
 		ContainerPort: &port,
 		Size:          capps.CappSize(p.opts.Size),
 		ScaleSpec:     capps.ScaleSpec{MinReplicas: &one, MaxReplicas: &one},
-		RouteSpec:     &capps.RouteSpec{Hostname: host, TLSEnabled: true},
 		Env: []capps.EnvVar{
 			fromSecret("WORKSPACE_TOKEN"),
 			fromSecret("RCS_DATA_TOKEN"),
@@ -149,12 +150,12 @@ func (p *Provider) Ensure(ctx context.Context, caller ports.Caller, spec ports.W
 	existing, err := p.backend.GetCapp(ctx, caller, ref.Cluster, ref.Namespace, Name(ref.App))
 	switch {
 	case cappbackend.IsNotFound(err):
-		_, err = p.backend.CreateCapp(ctx, caller, ref.Cluster, ref.Namespace, p.cappRequest(spec, host))
+		_, err = p.backend.CreateCapp(ctx, caller, ref.Cluster, ref.Namespace, p.cappRequest(spec))
 		if cappbackend.IsConflict(err) {
 			err = nil
 		}
 	case err == nil && previewUser(existing.Env) != spec.Owner.Username:
-		_, err = p.backend.UpdateCapp(ctx, caller, ref.Cluster, ref.Namespace, Name(ref.App), p.cappRequest(spec, host))
+		_, err = p.backend.UpdateCapp(ctx, caller, ref.Cluster, ref.Namespace, Name(ref.App), p.cappRequest(spec))
 		wantUser = spec.Owner.Username
 	}
 	if err != nil {
