@@ -51,7 +51,7 @@ Studio itself never talks to the Kubernetes API directly: every cluster operatio
 |---|---|---|---|
 | Kubernetes or OpenShift | Kubernetes ≥ 1.28 | everything | image-builder-operator's floor |
 | Knative Serving | as required by container-app-operator | Capps | |
-| container-app-operator | `main` at `fc644c3` or later (PR #778) | Capp `imageUpdate` (deploy by registry polling) | §5.1 |
+| container-app-operator | v1.1.3 or later | Capp `imageUpdate` (deploy by registry polling), and NFS volumes mounted writable (earlier versions mount them read-only) | §5.1 |
 | capp-backend | v1.4.0 or later: `GET /api/v1/auth/whoami` (PR #250), the `imagebuilds` resource with rebuild requests (PRs #264 and #265) and client labels with `?filter=` (PR #254) | all cluster access, identity, builds, app labels (§8.9) | §5.2 |
 | Fission | the version cfunc supports (capp-backend docs mention v1.27.0) | app functions, background jobs (§8.13) | via capp-backend `resources.cfunc`; the jobs also need studio's namespace labelled `fission.io/enabled=true` under dynamic tenancy |
 | image-builder-operator | v0.3.0 or later (tagged rebuild requests, PR #77) | building app images | §5.3 |
@@ -960,6 +960,7 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | publish `failed`: "the image build was deleted" or "the app's Capp was deleted" | the ImageBuild or Capp was deleted while the publish was building or deploying (checked from 2 minutes after it started) | publish again; it recreates both |
 | publish stays `building` | the ImageBuild has not observed this revision yet, or the BuildRun is queued | `kubectl get imagebuild <app> -o yaml` (`revision`, conditions) |
 | studio pod fails to start with `template … is not packed` | the image was built with `PACK_SKIP_LOCK=1`, or the template folder was replaced | rebuild the image with the SDK on the mirror (§4.4) |
+| studio pod fails with `store: directory … is on a read-only mount`, or an older image with `unable to open database file` | container-app-operator before v1.1.3 mounts every Capp NFS volume read-only (Knative defaulting) | upgrade container-app-operator to v1.1.3 or later |
 | studio pod fails with `store: directory … is not writable by this process (uid N, …)`, or an older image with `unable to open database file` | the NFS export is not writable by the UID studio runs as (on OpenShift the namespace's UID, not 65532) | on the NFS server, `chown N` the export directory (or the export's `anonuid` under `all_squash`) |
 | studio pod fails with `database is locked` | NFS locking unavailable, or `journalMode` is `wal` | NFSv4 or NFSv3 with `lockd`; the chart forces `delete` |
 | a job's log line shows `401` | `STUDIO_JOBS_TOKEN` in studio and in the function's Secret differ, or studio was not restarted after the Secret changed | both read `studio-jobs-token`; restart studio's Capp (bump the revision) after changing it |

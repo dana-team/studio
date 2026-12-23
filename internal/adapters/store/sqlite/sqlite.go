@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -89,6 +90,9 @@ func checkDir(dir string) error {
 		return fmt.Errorf("store: %s is not a directory", dir)
 	}
 	f, err := os.CreateTemp(dir, ".studio-write-check-*")
+	if errors.Is(err, syscall.EROFS) {
+		return fmt.Errorf("store: directory %s is on a read-only mount: %w; as a Capp, studio needs container-app-operator v1.1.3 or later, which mounts NFS volumes writable", dir, err)
+	}
 	if err != nil {
 		return fmt.Errorf("store: directory %s is not writable by this process (%s): %w; on NFS, give this user the export directory", dir, who, err)
 	}
