@@ -217,7 +217,7 @@ The image contains:
 
 When the agent adds a dependency, studio runs `install` (`npm install --prefer-offline`) in the app. npm then replaces the link with the app's own `node_modules` and downloads what is not in the image, so **workspace pods need egress to the npm mirror** (the app's `.npmrc` names it, §8.4). The agent's own dependencies are not affected (verified: `install` in a packed template, then `/opt/agent/node_modules/tar` and `http-proxy-3` still present and the agent still answering).
 
-It runs as user `node` and listens on `PORT` (8080).
+It runs as user `node` and listens on `PORT` (8080). It also runs as an arbitrary UID with GID 0, as OpenShift assigns: what it writes (`/workspace`, which is also its `HOME`, and `/opt/template`) belongs to group 0 and is group-writable. Where the cluster sets `runAsUser`, leave `runAsGroup` unset or `0`. Verified with the smoke test below plus `-u 1000730000:0`.
 
 | Workspace env | Default | Meaning |
 |---|---|---|
