@@ -20,6 +20,9 @@ type Preview struct {
 	DestroyedBy []ports.Caller
 	// EnsureErr, when set, decides Ensure's error for each call.
 	EnsureErr func(n int, c ports.Caller) error
+	// EnsureWait, when set, runs in each Ensure with its context, e.g. to
+	// block until the caller cancels; its error is Ensure's.
+	EnsureWait func(ctx context.Context) error
 }
 
 func NewPreview() *Preview { return &Preview{Agents: map[string]*Agent{}} }
@@ -27,11 +30,16 @@ func NewPreview() *Preview { return &Preview{Agents: map[string]*Agent{}} }
 func (p *Preview) Ensure(ctx context.Context, c ports.Caller, spec ports.WorkspaceSpec) (ports.Workspace, error) {
 	p.mu.Lock()
 	p.Ensures++
-	n, hook := p.Ensures, p.EnsureErr
+	n, hook, wait := p.Ensures, p.EnsureErr, p.EnsureWait
 	p.mu.Unlock()
 	// The hook runs unlocked, so a test can block one Ensure while another runs.
 	if hook != nil {
 		if err := hook(n, c); err != nil {
+			return ports.Workspace{}, err
+		}
+	}
+	if wait != nil {
+		if err := wait(ctx); err != nil {
 			return ports.Workspace{}, err
 		}
 	}

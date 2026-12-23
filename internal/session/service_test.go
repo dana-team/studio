@@ -671,6 +671,104 @@ func TestStartSession_TakenOverWhileStartingStaysEnded(t *testing.T) {
 	}
 }
 
+// blockStart makes workspaces wait until their start is cancelled. The
+// channel gets a value when a start has reached its workspace.
+func (e *env) blockStart() <-chan struct{} {
+	entered := make(chan struct{}, 1)
+	e.preview.EnsureWait = func(ctx context.Context) error {
+		entered <- struct{}{}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return entered
+}
+
+// checkFree checks that no session is live on the app and that another user
+// can start one at once.
+func (e *env) checkFree(t *testing.T, appID string) {
+	t.Helper()
+	if x, err := e.store.ActiveSessionFor(ctx, appID); !errors.Is(err, ports.ErrNotFound) {
+		t.Errorf("a session is still live: %+v, %v", x, err)
+	}
+	e.preview.EnsureWait = nil
+	if _, _, err := e.svc.StartSession(ctx, bob, appID); err != nil {
+		t.Errorf("starting after the cancelled start: %v", err)
+	}
+}
+
+func TestStartSession_CancelledFreesApp(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	entered := e.blockStart()
+	cctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, _, err := e.svc.StartSession(cctx, alice, a.ID); done <- err }()
+	<-entered
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled start: %v", err)
+	}
+	e.checkFree(t, a.ID)
+}
+
+// Studio stops while a workspace is still starting: the start is cancelled
+// and cleaned up before Close returns, because the Store closes next.
+func TestClose_CancelsStartAndFreesApp(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	entered := e.blockStart()
+	done := make(chan error, 1)
+	go func() { _, _, err := e.svc.StartSession(ctx, alice, a.ID); done <- err }()
+	<-entered
+	e.svc.Close()
+	if x, err := e.store.ActiveSessionFor(ctx, a.ID); !errors.Is(err, ports.ErrNotFound) {
+		t.Errorf("a session is still live after Close: %+v, %v", x, err)
+	}
+	if _, held, err := e.store.AcquireLock(ctx, a.ID, "next", "bob", LockTTL, e.now); err != nil || !held {
+		t.Errorf("the app is still locked after Close: %v", err)
+	}
+	var se *Error
+	select {
+	case err := <-done:
+		if !errors.As(err, &se) || se.Status != 503 {
+			t.Errorf("the start Close cancelled: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not cancel the start")
+	}
+	if _, _, err := e.svc.StartSession(ctx, alice, a.ID); !errors.As(err, &se) || se.Status != 503 {
+		t.Errorf("a start after Close: %v", err)
+	}
+}
+
+// A studio process that was killed leaves its start behind. The next one
+// frees the app, but only once the earlier process has surely stopped.
+func TestStartSession_FreesStartOfKilledStudio(t *testing.T) {
+	e := newEnv(t)
+	a := e.app(t, "shop")
+	old := ports.Session{ID: "old", AppID: a.ID, Owner: "alice", Status: ports.SessionStarting, CreatedAt: e.now, LastSeen: e.now}
+	if err := e.store.CreateSession(ctx, old); err != nil {
+		t.Fatal(err)
+	}
+	if _, held, err := e.store.AcquireLock(ctx, a.ID, old.ID, "alice", startTTL, e.now); err != nil || !held {
+		t.Fatal(held, err)
+	}
+	e.svc.d.RoundsFrom = e.now.Add(time.Minute)
+	var le *LockedError
+	if _, _, err := e.svc.StartSession(ctx, alice, a.ID); !errors.As(err, &le) {
+		t.Fatalf("while the earlier process may still run: %v", err)
+	}
+	e.advance(time.Minute)
+	s := e.session(t, alice, a.ID)
+	if got, err := e.store.GetSession(ctx, old.ID); err != nil || got.Status != ports.SessionFailed {
+		t.Fatalf("the killed start: %+v %v", got, err)
+	}
+	if got, err := e.store.ActiveSessionFor(ctx, a.ID); err != nil || got.ID != s.ID {
+		t.Fatalf("active session %+v %v", got, err)
+	}
+}
+
 // A message is refused when another session holds the app's lease.
 func TestSendMessage_LeaseHeldElsewhere(t *testing.T) {
 	e := newEnv(t)

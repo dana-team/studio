@@ -1,6 +1,7 @@
 package api
 
 import (
+	"io"
 	"net/http"
 	"time"
 
@@ -99,6 +100,9 @@ func RegisterApps(srv *Server, svc *session.Service) {
 		c.JSON(http.StatusOK, srv.s.toAppJSON(a))
 	})
 	g.POST("/apps/:app/sessions", srv.s.editAccess(), func(c *gin.Context) {
+		// The body is not used, but net/http notices that the client is gone,
+		// and cancels the start, only once it has been read.
+		_, _ = io.Copy(io.Discard, http.MaxBytesReader(c.Writer, c.Request.Body, maxSmallBody))
 		s, reattached, err := svc.StartSession(c.Request.Context(), CallerFrom(c), appID(c))
 		if err != nil {
 			abortErr(c, err)

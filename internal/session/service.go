@@ -88,6 +88,10 @@ type Service struct {
 	logs    map[string]context.CancelFunc
 	trees   map[string]cachedTree
 	closed  bool
+	// starting holds this process's session starts, by session id; starts
+	// counts them, for Close.
+	starting map[string]context.CancelFunc
+	starts   sync.WaitGroup
 	// publishing holds the apps with a publish or sync in progress.
 	publishing map[string]bool
 
@@ -114,11 +118,12 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Service{d: d, bus: newBus(), running: map[string]*runningRound{}, logs: map[string]context.CancelFunc{}, trees: map[string]cachedTree{},
+	return &Service{d: d, bus: newBus(), running: map[string]*runningRound{}, starting: map[string]context.CancelFunc{}, logs: map[string]context.CancelFunc{}, trees: map[string]cachedTree{},
 		access: map[string]cachedAccess{}, publishing: map[string]bool{}}
 }
 
-// Close cancels running rounds and log forwarding and waits for the rounds.
+// Close cancels session starts, running rounds and log forwarding, and waits
+// for the starts and rounds to clean up.
 func (s *Service) Close() {
 	s.mu.Lock()
 	s.closed = true
@@ -126,6 +131,9 @@ func (s *Service) Close() {
 	for _, r := range s.running {
 		r.cancel()
 		waits = append(waits, r.done)
+	}
+	for _, cancel := range s.starting {
+		cancel()
 	}
 	for id, stop := range s.logs {
 		stop()
@@ -135,6 +143,7 @@ func (s *Service) Close() {
 	for _, w := range waits {
 		<-w
 	}
+	s.starts.Wait()
 }
 
 func repoOf(a ports.App) ports.Repo {
@@ -311,7 +320,34 @@ func (s *Service) Rounds(ctx context.Context, c ports.Caller, id string) ([]port
 
 // StartSession starts an editing session, or returns the caller's own
 // active one (reattached). Another user's live session gives *LockedError.
+// A start that is cancelled, by ctx or by Close, fails and frees the app.
 func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string) (ports.Session, bool, error) {
+	shuttingDown := userErr(http.StatusServiceUnavailable, "SHUTTING_DOWN", "studio is restarting; start the session again in a moment")
+	id := newID()
+	sctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return ports.Session{}, false, shuttingDown
+	}
+	s.starting[id] = cancel
+	s.starts.Add(1)
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		delete(s.starting, id)
+		s.mu.Unlock()
+		s.starts.Done()
+	}()
+	sess, reattached, err := s.startSession(sctx, c, appID, id)
+	if err != nil && sctx.Err() != nil && ctx.Err() == nil { // cancelled by Close
+		err = shuttingDown
+	}
+	return sess, reattached, err
+}
+
+func (s *Service) startSession(ctx context.Context, c ports.Caller, appID, id string) (ports.Session, bool, error) {
 	app, err := s.d.Store.GetApp(ctx, appID)
 	if err != nil {
 		return ports.Session{}, false, err
@@ -330,11 +366,14 @@ func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string
 			s.startLogs(existing, app)
 			return existing, true, nil
 		}
+	case err == nil && s.orphanStart(ctx, existing):
+		s.failStart(existing)
+		existing = ports.Session{}
 	case err != nil && !errors.Is(err, ports.ErrNotFound):
 		return ports.Session{}, false, err
 	}
 
-	sess := ports.Session{ID: newID(), AppID: appID, Owner: c.Username, Status: ports.SessionStarting, CreatedAt: now, LastSeen: now}
+	sess := ports.Session{ID: id, AppID: appID, Owner: c.Username, Status: ports.SessionStarting, CreatedAt: now, LastSeen: now}
 	lock, held, err := s.d.Store.AcquireLock(ctx, appID, sess.ID, c.Username, startTTL, now)
 	if err != nil {
 		return ports.Session{}, false, err
@@ -354,9 +393,7 @@ func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string
 		return ports.Session{}, false, userErr(http.StatusConflict, "TAKEN_OVER", "another user took this app over while your session was starting")
 	}
 	if err != nil {
-		sess.Status = ports.SessionFailed
-		_ = s.d.Store.UpdateSession(context.Background(), sess)
-		_ = s.d.Store.ReleaseLock(context.Background(), appID, sess.ID)
+		s.failStart(sess)
 		return ports.Session{}, false, err
 	}
 	s.emit(sess.ID, "session.started", map[string]any{"appId": appID, "draftHead": sess.DraftHead}, true)
@@ -370,6 +407,36 @@ func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string
 		}
 	}
 	return sess, false, nil
+}
+
+// failStart marks a start as failed and frees its app. It does not use the
+// start's context, which may be what ended it.
+func (s *Service) failStart(sess ports.Session) {
+	sess.Status = ports.SessionFailed
+	if err := s.d.Store.UpdateSession(context.Background(), sess); err != nil {
+		s.d.Log.Error("recording a failed session start", "session", sess.ID, "error", err)
+	}
+	if err := s.d.Store.ReleaseLock(context.Background(), sess.AppID, sess.ID); err != nil {
+		s.d.Log.Error("releasing a failed session's app", "session", sess.ID, "error", err)
+	}
+}
+
+// orphanStart reports that sess is a start left behind by an earlier studio
+// process that was killed: nothing will finish it. Until RoundsFrom that
+// process may still be running it.
+func (s *Service) orphanStart(ctx context.Context, sess ports.Session) bool {
+	if sess.Status != ports.SessionStarting || s.d.Now().Before(s.d.RoundsFrom) {
+		return false
+	}
+	s.mu.Lock()
+	_, here := s.starting[sess.ID]
+	s.mu.Unlock()
+	if here {
+		return false
+	}
+	// It may have been this process's, and have finished since sess was read.
+	cur, err := s.d.Store.GetSession(ctx, sess.ID)
+	return err == nil && cur.Status == ports.SessionStarting
 }
 
 // prepare merges main into the draft, starts the workspace and uploads the tree.

@@ -33,6 +33,7 @@ type sessionEnv struct {
 	model   *portstest.Model
 	builder *portstest.Builder
 	git     *portstest.Git
+	preview *portstest.Preview
 }
 
 // lastBuildRevision is the revision of the last build started.
@@ -58,16 +59,16 @@ func newSessionEnv(t *testing.T) *sessionEnv {
 	t.Cleanup(func() { _ = st.Close() })
 	cfg := &config.Config{Clusters: []config.Cluster{{Name: "c1", AppHostname: "{app}.apps.example.com", WorkspaceHostname: "ws-{app}.apps.example.com"}}}
 	model, builder := &portstest.Model{}, &portstest.Builder{}
-	git := portstest.NewGit()
+	git, preview := portstest.NewGit(), portstest.NewPreview()
 	svc := session.New(session.Deps{Config: cfg, Store: st, Git: git, Access: &portstest.AccessSync{}, Template: portstest.Template{},
-		Preview: portstest.NewPreview(), Model: model, Builder: builder, Runtime: &portstest.Runtime{}, Credentials: portstest.Credentials{}, Prereqs: okPrereqs{}})
+		Preview: preview, Model: model, Builder: builder, Runtime: &portstest.Runtime{}, Credentials: portstest.Credentials{}, Prereqs: okPrereqs{}})
 	t.Cleanup(svc.Close)
 	clock := &testClock{t: time.Now()}
 	srv := NewServer(Deps{Config: cfg, Backend: cappbackend.New(f.srv.URL, f.srv.Client()), Store: st, Now: clock.now})
 	RegisterApps(srv, svc)
 	RegisterSessions(srv, svc)
 	RegisterPublish(srv, svc)
-	return &sessionEnv{backend: f, clock: clock, srv: srv, svc: svc, store: st, model: model, builder: builder, git: git}
+	return &sessionEnv{backend: f, clock: clock, srv: srv, svc: svc, store: st, model: model, builder: builder, git: git, preview: preview}
 }
 
 // testClock is the API's clock; advancing it expires the access caches.
@@ -150,6 +151,48 @@ func TestAppRoutes(t *testing.T) {
 	// Namespace access is still enforced.
 	if code, _ := doJSON(se.srv, "GET", "/api/v1/clusters/c1/namespaces/secret-ns/apps", "t-alice", ""); code != 403 {
 		t.Fatalf("secret-ns %d", code)
+	}
+}
+
+// A client that gives up on a session start cancels it, whether or not it
+// sent a body: net/http sees the disconnect only once the body is read.
+func TestStartSession_ClientDisconnectCancels(t *testing.T) {
+	for name, body := range map[string]string{"no body": "", "json body": "{}"} {
+		t.Run(name, func(t *testing.T) {
+			se := newSessionEnv(t)
+			if code, b := doJSON(se.srv, "POST", "/api/v1/clusters/c1/namespaces/ns1/apps", "t-alice", `{"name":"shop"}`); code != 201 {
+				t.Fatalf("create app %d %v", code, b)
+			}
+			entered, cancelled := make(chan struct{}), make(chan bool, 1)
+			se.preview.EnsureWait = func(ctx context.Context) error {
+				close(entered)
+				select {
+				case <-ctx.Done():
+				case <-time.After(3 * time.Second):
+				}
+				cancelled <- ctx.Err() != nil
+				return ctx.Err()
+			}
+			hs := httptest.NewServer(se.srv)
+			defer hs.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			req, err := http.NewRequestWithContext(ctx, "POST", hs.URL+"/api/v1/clusters/c1/namespaces/ns1/apps/shop/sessions", strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Authorization", "Bearer t-alice")
+			go func() {
+				if res, err := hs.Client().Do(req); err == nil {
+					_ = res.Body.Close()
+				}
+			}()
+			<-entered
+			cancel()
+			if !<-cancelled {
+				t.Fatal("the start went on after the client disconnected")
+			}
+		})
 	}
 }
 
