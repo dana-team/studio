@@ -317,8 +317,10 @@ func (r *Runtime) cappRequest(d ports.Deploy) capps.CappRequest {
 		ImageUpdate:   &capps.ImageUpdate{Repository: imageRepository(d.Image), CredentialsSecretRef: r.refs.Registry, Tag: &tag},
 		ContainerPort: port,
 		Size:          capps.CappSize(size),
-		// SQLite has one writer (spec D8).
-		ScaleSpec: capps.ScaleSpec{MaxReplicas: &one},
+		// SQLite has one writer (spec D8). Without its own activationScale the
+		// Capp gets the CappConfig's, 3 by default, and the webhook rejects a
+		// maxReplicas below it.
+		ScaleSpec: capps.ScaleSpec{MaxReplicas: &one, ActivationScale: &one},
 		Env:       env,
 		NFSVolumes: []capps.NFSVolume{{Name: "data", Server: r.cfg.NFS.Server, Capacity: r.cfg.NFS.Capacity,
 			Path: path.Join(r.cfg.NFS.ExportPath, ref.Cluster, ref.Namespace, ref.App)}},
