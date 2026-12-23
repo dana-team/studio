@@ -172,11 +172,14 @@ func TestEnsure_CreatesSecretThenCapp(t *testing.T) {
 	}
 	c := f.capps["studio-ws-todo"]
 	scale := as[map[string]any](c["scaleSpec"])
-	route := as[map[string]any](c["routeSpec"])
 	if c["image"] != "registry.example.com/studio-workspace:1" || c["containerPort"] != float64(8080) || c["size"] != "medium" ||
-		scale["minReplicas"] != float64(1) || scale["maxReplicas"] != float64(1) ||
-		route["hostname"] != "ws-todo-ns1.apps.example.com" || route["tlsEnabled"] != true {
+		scale["minReplicas"] != float64(1) || scale["maxReplicas"] != float64(1) {
 		t.Fatalf("capp %v", c)
+	}
+	// Knative serves the workspace on its default hostname; asking for the same
+	// one in a routeSpec conflicts with the Capp webhooks.
+	if route, ok := c["routeSpec"]; ok {
+		t.Fatalf("workspace Capp has a routeSpec: %v", route)
 	}
 	env := envOf(c)
 	for _, k := range []string{"WORKSPACE_TOKEN", "RCS_DATA_TOKEN"} {

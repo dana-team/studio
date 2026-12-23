@@ -124,7 +124,6 @@ func TestApply_FirstPublishCreatesAll(t *testing.T) {
 		"scaleSpec":        js(map[string]any{"maxReplicas": 1}),
 		"nfsVolumes":       js([]map[string]any{{"name": "data", "server": "nfs.example.com", "path": "/exports/rcs-apps/c1/ns1/shop", "capacity": "1Gi"}}),
 		"volumeMounts":     js([]map[string]any{{"name": "data", "mountPath": "/data"}}),
-		"routeSpec":        js(map[string]any{"hostname": "shop-ns1.apps.example.com", "tlsEnabled": true}),
 		"imagePullSecrets": js([]string{"studio-registry"}),
 	}
 	for k, want := range checks {
@@ -134,6 +133,11 @@ func TestApply_FirstPublishCreatesAll(t *testing.T) {
 	}
 	if _, has := c["image"]; has {
 		t.Error("capp has both image and imageUpdate")
+	}
+	// Knative serves the app on its default hostname; asking for the same one in
+	// a routeSpec conflicts with the Capp webhooks.
+	if route, has := c["routeSpec"]; has {
+		t.Errorf("capp has a routeSpec: %v", route)
 	}
 	env := envMap(c)
 	wantEnv := map[string]any{
