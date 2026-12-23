@@ -121,7 +121,7 @@ func TestApply_FirstPublishCreatesAll(t *testing.T) {
 		"imageUpdate":      js(map[string]any{"repository": "registry.example.com/rcs-apps/c1/ns1/shop", "credentialsSecretRef": "studio-registry", "tag": "abc123"}),
 		"containerPort":    float64(3000),
 		"size":             "small",
-		"scaleSpec":        js(map[string]any{"maxReplicas": 1}),
+		"scaleSpec":        js(map[string]any{"maxReplicas": 1, "activationScale": 1}),
 		"nfsVolumes":       js([]map[string]any{{"name": "data", "server": "nfs.example.com", "path": "/exports/rcs-apps/c1/ns1/shop", "capacity": "1Gi"}}),
 		"volumeMounts":     js([]map[string]any{{"name": "data", "mountPath": "/data"}}),
 		"imagePullSecrets": js([]string{"studio-registry"}),
