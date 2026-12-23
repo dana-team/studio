@@ -35,14 +35,19 @@ RUN mkdir -p /opt/template /opt/agent/node_modules \
  && npm ls --omit=dev --all --parseable -w workspace \
     | grep '/node_modules/' | grep -v '/node_modules/@rcs/' | grep -v '/node_modules/@dana-team/sdk' \
     | while read -r dir; do rel="${dir#/src/}"; mkdir -p "/opt/agent/$(dirname "$rel")"; cp -a "$dir" "/opt/agent/$rel"; done \
- && test -f /opt/agent/node_modules/tar/package.json && test -f /opt/agent/node_modules/http-proxy-3/package.json
+ && test -f /opt/agent/node_modules/tar/package.json && test -f /opt/agent/node_modules/http-proxy-3/package.json \
+ && chmod -R g=u /opt/template
 
 FROM ${BASE_IMAGE}
-COPY --from=build --chown=node:node /opt/template /opt/template
+# The cluster may run the container as an arbitrary UID with GID 0 (OpenShift
+# does), so what it writes belongs to group 0, with the owner's permissions:
+# the app's tree and home in /workspace, and Vite's cache in the template's
+# node_modules. Such a UID has no home directory of its own, and npm needs one.
+COPY --from=build --chown=node:0 /opt/template /opt/template
 COPY --from=build /opt/agent /opt/agent
-RUN mkdir -p /workspace/app && chown -R node:node /workspace
+RUN mkdir -p /workspace/app && chown -R node:0 /workspace && chmod -R g=u /workspace
 COPY --chmod=0755 workspace/entrypoint.sh /usr/local/bin/workspace-entrypoint
-ENV PORT=8080 PROJECT_DIR=/workspace/app
+ENV PORT=8080 PROJECT_DIR=/workspace/app HOME=/workspace
 WORKDIR /workspace/app
 USER node
 EXPOSE 8080
