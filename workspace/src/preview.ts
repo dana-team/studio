@@ -29,6 +29,12 @@ const NOT_SIGNED_IN = `<!doctype html><html><head><meta charset="utf-8"><title>P
 <body style="font-family:system-ui,sans-serif;margin:48px"><h1>Open this preview from Studio</h1>
 <p>This preview is private. Open it from the app's page in RCS Studio.</p></body></html>`;
 
+// Studio opens the preview as soon as the workspace has the app's files, often
+// before the dev server listens. Studio cannot see into the iframe, which is on
+// another site, so the page itself tries again until the app answers.
+const STARTING = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="refresh" content="1"><title>Preview</title></head>
+<body style="font-family:system-ui,sans-serif;margin:48px"><p>The preview is starting…</p></body></html>`;
+
 function cookieValue(req: IncomingMessage, name: string): string | undefined {
   for (const part of (req.headers.cookie ?? "").split(";")) {
     const [k, ...v] = part.trim().split("=");
@@ -48,11 +54,16 @@ export class Preview {
     this.now = opts.now ?? Date.now;
     this.secure = opts.secureCookie ?? true;
     this.proxy = createProxyServer({ target: opts.upstream ?? "http://127.0.0.1:5173", ws: true, xfwd: true });
-    this.proxy.on("error", (_err, _req, target) => {
+    this.proxy.on("error", (_err, req, target) => {
       if (target && "writeHead" in target) {
         const res = target as ServerResponse;
-        if (!res.headersSent) res.writeHead(502, { "content-type": "text/plain" });
-        res.end("The preview is starting. Reload in a moment.");
+        if (res.headersSent) {
+          res.end();
+          return;
+        }
+        const page = req.method === "GET" && (req.headers.accept ?? "").includes("text/html");
+        res.writeHead(502, { "content-type": page ? "text/html; charset=utf-8" : "text/plain", "cache-control": "no-store" });
+        res.end(page ? STARTING : "The preview is starting. Reload in a moment.");
       } else {
         (target as Duplex | undefined)?.destroy();
       }
