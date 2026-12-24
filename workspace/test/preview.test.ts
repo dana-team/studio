@@ -151,4 +151,18 @@ describe("preview", () => {
     expect(await upgrade({})).toBe(401);
     expect(await upgrade({ cookie: "rcs_preview=forged" })).toBe(401);
   });
+
+  it("dev server not listening yet → a page that reloads itself, never cached", async () => {
+    const cookie = await sessionCookie();
+    await new Promise((r) => upstream.close(r));
+    const page = await fetch(`${base}/`, { headers: { cookie, accept: "text/html,application/xhtml+xml,*/*;q=0.8" } });
+    expect(page.status).toBe(502);
+    expect(page.headers.get("content-type")).toMatch(/text\/html/);
+    expect(page.headers.get("cache-control")).toBe("no-store");
+    expect(await page.text()).toMatch(/<meta http-equiv="refresh" content="1">/);
+    // A script or an API call gets plain text, not a page.
+    const script = await fetch(`${base}/src/main.tsx`, { headers: { cookie, accept: "*/*" } });
+    expect(script.status).toBe(502);
+    expect(script.headers.get("content-type")).toMatch(/text\/plain/);
+  });
 });
