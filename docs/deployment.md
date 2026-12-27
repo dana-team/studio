@@ -391,7 +391,7 @@ Each generated app stores its data in one SQLite file on NFS, mounted into its m
 
 | Setting | Value |
 |---|---|
-| Export layout | `<export>/<cluster>/<namespace>/<app>/` (studio creates the app directory through the Capp's NFS volume) |
+| Export layout | `<export>/<cluster>/<namespace>/<app>_<id>/`, where `<id>` is the app's GitLab project id, so a new app with a deleted app's name gets a new directory; apps created before studio recorded this id keep `<app>/`. Studio creates the directory through the Capp's NFS volume |
 | Permissions | writable by the UID the app runs as (`node`, UID 1000 in `node:24-alpine`), or `root_squash` off with group-writable directories |
 | Locking | the SQLite file uses a rollback journal (`journal_mode=DELETE`, not WAL), with a 10 s busy timeout. It needs working POSIX locks on the export: NFSv4, or NFSv3 with `lockd`. |
 | Capacity | `nfs.capacity` in studio's config (default `1Gi`), the same for every app, requested in the Capp's NFS volume `data` |
@@ -470,7 +470,7 @@ store:
 The subsections below (8.2 to 8.9) describe each port's POC adapter; §8.10 installs studio with Helm.
 
 - **Login broker keys and JWKS:** studio signs app login tokens with `STUDIO_APP_AUTH_KEY` and serves the public key at `<publicURL>/.well-known/jwks.json` (§8.12). Generated apps read `RCS_AUTH_ISSUER`, `RCS_AUTH_JWKS_URL` and `RCS_AUTH_LOGIN_URL` from it.
-- **Background jobs:** workspace cleanup, access sync and publish tracking (§8.13).
+- **Background jobs:** workspace cleanup, access sync and publish tracking (§8.13), and forgetting deleted apps once GitLab has removed their project.
 
 ### 8.1 Generated app runtime contract
 
@@ -649,7 +649,7 @@ What a publish creates or updates, per app, in its namespace. The Secret, the Ca
 
 - **ImageBuild `<app>`** (image-builder-operator): `source.git` with the GitLab clone URL, `revision` = `main`'s head and `cloneSecret: studio-git`; `buildFile.mode: Present` (the template's Dockerfile); `output` with the image repository above and `pushSecret: studio-registry`. A spec change starts no build, so studio then requests a rebuild tagged with the commit SHA, which pushes `<image>:<sha>`. A later publish replaces the spec and requests the next tag; a revision whose image is already built is not built again.
 - **Secret `studio-rt-<app>`**: `RCS_DATA_PROVIDER=http`, `RCS_DATA_URL=http://<app>.<namespace>.svc.cluster.local/_rcs/data`, `RCS_DATA_TOKEN` (32 random bytes), `RCS_APP_ID`. It is created once and never regenerated, so the data token stays the same across publishes. Delete it only together with a restart of the app.
-- **Capp `<app>`**: container `app`; `imageUpdate` tracks `<image>` at the published commit's tag with `credentialsSecretRef: studio-registry`, so the operator rolls out that build once it is pushed (§5.3 sets the polling interval). It also gets `imagePullSecrets: [studio-registry]`, `containerPort` from `spec.service.port`, the size, and **`maxReplicas: 1`** (one SQLite writer) with `activationScale: 1`, because the webhook rejects a `maxReplicas` below the `CappConfig`'s default activation scale. The NFS volume `data` is mounted at `/data`, at `<exportPath>/<cluster>/<namespace>/<app>`. It has no `routeSpec`: Knative serves it on its default hostname, which `appHostname` must match. Env is `spec.service.env` plus the §8.1 variables. A later publish replaces the whole spec.
+- **Capp `<app>`**: container `app`; `imageUpdate` tracks `<image>` at the published commit's tag with `credentialsSecretRef: studio-registry`, so the operator rolls out that build once it is pushed (§5.3 sets the polling interval). It also gets `imagePullSecrets: [studio-registry]`, `containerPort` from `spec.service.port`, the size, and **`maxReplicas: 1`** (one SQLite writer) with `activationScale: 1`, because the webhook rejects a `maxReplicas` below the `CappConfig`'s default activation scale. The NFS volume `data` is mounted at `/data`, at `<exportPath>/<cluster>/<namespace>/<app>_<id>` (§5.4). It has no `routeSpec`: Knative serves it on its default hostname, which `appHostname` must match. Env is `spec.service.env` plus the §8.1 variables. A later publish replaces the whole spec.
 - **cfunc functions `<app>-<function>`**: one per function in `rcs-app.yaml`. Each gets `pool`, `source {url, ref: <revision>, path: functions/<name>/dist/index.js, build: false}` (the bundle the build check committed), the runtime Secret as a secret volume, and the triggers (`http` with its path and method, `cron` with its schedule). A function removed from `rcs-app.yaml` is deleted on the next publish.
 
 Refused **before anything is pushed or built** (main does not move):
@@ -657,6 +657,22 @@ Refused **before anything is pushed or built** (main does not move):
 - `422 INVALID_APP`: `rcs-app.yaml` does not validate, `spec.auth.enabled: false` (generated apps always require login), or `spec.service.env` names starting with `RCS_` or equal to `PORT`;
 - `409 UNRESOLVED_CONFLICTS`: a file of the draft still has the `<<<<<<< studio/draft` … `>>>>>>> main` markers of a merge from `main`;
 - `409 NAME_TAKEN`: the namespace already has an object of the app's names that is not this app's. A Capp `<app>`, a function `<app>-<function>` or a Secret `studio-rt-<app>` labelled `studio.rcs.dana.io/app` for another app is not this app's. One without the label predates it: a Capp is this app's when it tracks the app's image, a function when it loads the app's repository, and the Secret always. The next publish adds the label to it (the Secret keeps its data). An ImageBuild `<app>` that pushes another image is refused too. Studio never replaces a workload it did not create; creating an app with such a name is refused the same way.
+
+#### Deleting an app
+
+`DELETE /api/v1/clusters/:cluster/namespaces/:namespace/apps/:app` needs edit rights, like publishing. Studio does it in this order, all as the user through capp-backend except the last step:
+
+1. It takes the app's lease. Another user's live session refuses the delete with `409 LOCKED`; the caller's own session is ended (`session.ended`, reason `app_deleted`). If that session is still starting, the delete cancels the start and waits for it to stop, so its workspace is removed in step 2; the start answers `409 APP_DELETED`. A publish that is starting refuses it with `409 PUBLISH_RUNNING`. From here the app is `deleting`: sessions, publishes and syncs answer `409 APP_DELETED`, and the login broker no longer knows the app.
+2. It deletes the workspace (`studio-ws-<app>` Capp and Secret), the functions `<app>-<function>` it has deployed, the Capp `<app>`, the Secret `studio-rt-<app>` and the ImageBuild `<app>`. An object of those names that is not this app's (by the rules of `409 NAME_TAKEN` above) is left alone, and a missing one is fine.
+3. It marks the GitLab project for deletion with studio's own token (`DELETE /projects/:id`), and keeps the project's id.
+
+The answer is `202` with the app, now `"phase": "pendingDeletion"` and `"deletion": {requestedBy, requestedAt, repoMarkedAt}`, or `204` when the project is already gone. If a step fails, the answer is that step's error and the app stays `deleting` with `deletion.error`; deleting it again resumes where it stopped.
+
+**Pending deletion.** GitLab keeps a deleted project for the instance's deletion delay (an admin setting; delayed deletion is on by default on Premium and Ultimate since GitLab 16.0), then removes it. Until then the app is still listed, as `pendingDeletion`, and its name cannot be reused (`409 APP_PENDING_DELETION`): GitLab may still hold the project's path, and a new app would adopt the project that GitLab is about to remove. Every `jobs.repoDeletionInterval` (default `10m`, at least `1m`) studio looks each such project up by its id, which still finds it if GitLab renamed it when marking it; once GitLab answers 404, studio forgets the app: its row, sessions, rounds, events, overlays and publishes. This check runs inside studio, needs only studio's GitLab token, and runs whether or not the jobs of §8.13 are enabled. A GitLab without delayed deletion removes the project within minutes, and the app goes on the next check.
+
+To free the name sooner, an Owner of the project can delete it permanently in GitLab; studio forgets the app on its next check. Restoring the project in GitLab does not bring the app back: deleting the app again marks the restored project for deletion again (the answer is `202` with a new `repoMarkedAt`), and a delete of an app whose project is gone ends at once (`204`).
+
+**Not deleted:** the app's data on the NFS export (`<exportPath>/<cluster>/<namespace>/<app>_<id>`, §5.4), which studio cannot reach, and the app's images in the registry. Remove them by hand if they should go. A new app with the same name does not see the old data: its project, and so its directory, is new. An app created before studio recorded the project id uses `<app>/`, and a new app of its name after it is deleted starts in `<app>_<id>/`. Creating an app whose GitLab project was marked for deletion outside studio is refused too (`409 REPO_PENDING_DELETION`), for the same reason as above.
 
 If deploying fails after the build has started (a quota, a cfunc error), the answer is the error and the publish is recorded as `failed` with it; functions created before the failure are remembered, so the next publish updates or deletes them. Publishing a revision whose build failed builds it again (studio requests another rebuild with the same tag).
 
@@ -801,6 +817,8 @@ Some work needs no user present. Studio runs it as three jobs, each triggered fr
 | `access-sync` | syncs every app's GitLab project members with its namespace (§8.3), as the periodic sync of spec D10. |
 | `publish-tracking` | advances every publish still `building` or `deploying`, so a publish nobody watches still ends `live` or `failed`. |
 
+One more job runs inside studio itself, on a timer, with no token, route or service credential: every `jobs.repoDeletionInterval` it forgets the deleted apps whose GitLab project is gone (§8.9, Deleting an app). It runs only in the studio process that holds the store, and always, with or without the jobs above.
+
 **Studio's service credential.** The jobs act as studio itself, never as a user. That identity is used by the job runner (`internal/jobs`) and by nothing else: no `/api/v1` route can reach it, and the jobs token is not a capp-backend token (`/api/v1/me` with it answers 401). Give it one of:
 
 - **`STUDIO_SERVICE_TOKEN`:** a long-lived token capp-backend accepts, such as a ServiceAccount token in `openshift` mode (not `passthrough`, which studio does not support, §8.11). Studio resolves its identity through `whoami` once.
@@ -940,6 +958,9 @@ Plan 2 wrote the function runtime against Fission's documented behaviour. Two po
 | `whoami` answers 501 | capp-backend runs `auth.mode: passthrough` | use `openshift` or `ldap` (§5.2) |
 | `POST …/apps` answers 400 `INVALID_NAME` | the name is not 1–40 lowercase letters, digits and dashes, starts with `studio-`, or makes a hostname label longer than 63 | choose a shorter name; check `appHostname`/`workspaceHostname` (§8.9) |
 | `POST …/apps` answers 409 `NOT_AN_APP` | a GitLab project with that path exists and its `main` has no valid `rcs-app.yaml` | use another name, or remove the project |
+| `POST …/apps` answers 409 `APP_PENDING_DELETION` or `REPO_PENDING_DELETION` | an app of that name was deleted and GitLab still keeps its project for the deletion delay | use another name, wait, or delete the project permanently in GitLab (§8.9, Deleting an app) |
+| an app stays `deleting`, with `deletion.error` | a step of the delete failed (often: capp-backend refused a delete) | fix the cause and delete the app again; it resumes |
+| an app stays `pendingDeletion` past the deletion delay | studio's log has `checking apps pending deletion` warnings, or the project was restored in GitLab | check studio's GitLab token and egress; delete the restored project again in GitLab |
 | `POST …/sessions` answers 409 `LOCKED` | another user's session holds the app | wait until `expiresAt`; the lease frees 2 minutes after their last heartbeat |
 | round ends `auth_expired` | the user's capp-backend token expired during the round | log in again and send the message again; edits are kept |
 | round ends `workspace_error` | the workspace did not answer: not Ready (quota, image pull), or studio cannot reach `workspaceHostname` | `kubectl describe capp studio-ws-<app>`; check studio's egress and CA trust (§8.6, §8.10) |

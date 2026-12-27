@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/dana-team/studio/internal/ports"
@@ -43,12 +45,27 @@ type Git struct {
 	// BeforeCommit, when set, runs before each commit (to move a branch).
 	BeforeCommit func(repo, branch string)
 	treeReads    int
+	// Marked holds the repos marked for deletion, by RepoRef.ID().
+	Marked map[string]bool
+	// Deletes counts DeleteRepo calls; DeleteErr and GoneErr are what
+	// DeleteRepo and RepoGone return when set.
+	Deletes   int
+	DeleteErr error
+	GoneErr   error
+	// AfterDelete, when set, runs at the end of each successful DeleteRepo.
+	AfterDelete func()
+	// ids are the repos' host ids, by RepoRef.ID(); each new repo gets the
+	// next number.
+	ids    map[string]string
+	nextID int
 }
 
 // Reads counts ReadTree calls.
 func (g *Git) Reads() int { g.mu.Lock(); defer g.mu.Unlock(); return g.treeReads }
 
-func NewGit() *Git { return &Git{Repos: map[string]map[string]*Branch{}} }
+func NewGit() *Git {
+	return &Git{Repos: map[string]map[string]*Branch{}, Marked: map[string]bool{}, ids: map[string]string{}, nextID: 1000}
+}
 
 func (g *Git) repo(r ports.Repo) (map[string]*Branch, error) {
 	b, ok := g.Repos[r.Ref.ID()]
@@ -65,10 +82,17 @@ func (g *Git) EnsureRepo(ctx context.Context, ref ports.RepoRef) (ports.Repo, bo
 		return ports.Repo{}, false, g.EnsureErr
 	}
 	repo := ports.Repo{Ref: ref, CloneURL: "https://git.example.com/" + ref.ID() + ".git", WebURL: "https://git.example.com/" + ref.ID()}
+	if g.Marked[ref.ID()] {
+		return ports.Repo{}, false, ports.ErrRepoPendingDeletion
+	}
 	if _, ok := g.Repos[ref.ID()]; ok {
+		repo.ID = g.ids[ref.ID()]
 		return repo, false, nil
 	}
 	g.Repos[ref.ID()] = map[string]*Branch{}
+	g.nextID++
+	g.ids[ref.ID()] = strconv.Itoa(g.nextID)
+	repo.ID = g.ids[ref.ID()]
 	return repo, true, nil
 }
 
@@ -196,6 +220,71 @@ func (g *Git) CreateBranch(ctx context.Context, r ports.Repo, name, from string)
 // AuthorFor gives every user a name and a noreply address.
 func (g *Git) AuthorFor(ctx context.Context, username string) (ports.Author, error) {
 	return ports.Author{Username: username, Name: "User " + username, Email: username + "@users.noreply.git.example.com"}, nil
+}
+
+// DeleteRepo marks the repo for deletion; its id is "id:" + RepoRef.ID().
+func (g *Git) DeleteRepo(ctx context.Context, r ports.Repo) (ports.RepoDeletion, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.Deletes++
+	if g.DeleteErr != nil {
+		return ports.RepoDeletion{}, g.DeleteErr
+	}
+	if _, ok := g.Repos[r.Ref.ID()]; !ok {
+		return ports.RepoDeletion{}, ports.ErrNotFound
+	}
+	g.Marked[r.Ref.ID()] = true
+	if g.AfterDelete != nil {
+		g.AfterDelete()
+	}
+	return ports.RepoDeletion{ID: "id:" + r.Ref.ID()}, nil
+}
+
+// MarkRepoAgain marks a repo that Restore unmarked; a removed repo gives
+// ErrNotFound.
+func (g *Git) MarkRepoAgain(ctx context.Context, d ports.RepoDeletion) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.GoneErr != nil {
+		return false, g.GoneErr
+	}
+	id := strings.TrimPrefix(d.ID, "id:")
+	if _, ok := g.Repos[id]; !ok {
+		return false, ports.ErrNotFound
+	}
+	if g.Marked[id] {
+		return false, nil
+	}
+	g.Deletes++
+	g.Marked[id] = true
+	return true, nil
+}
+
+// Restore is someone restoring a marked repo on the git host.
+func (g *Git) Restore(ref ports.RepoRef) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.Marked, ref.ID())
+}
+
+// RepoGone reports whether Remove has removed the repo.
+func (g *Git) RepoGone(ctx context.Context, d ports.RepoDeletion) (bool, error) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.GoneErr != nil {
+		return false, g.GoneErr
+	}
+	_, ok := g.Repos[strings.TrimPrefix(d.ID, "id:")]
+	return !ok, nil
+}
+
+// Remove is the git host removing a repo once its deletion delay is over.
+func (g *Git) Remove(ref ports.RepoRef) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	delete(g.Repos, ref.ID())
+	delete(g.Marked, ref.ID())
+	delete(g.ids, ref.ID())
 }
 
 var _ ports.GitProvider = (*Git)(nil)

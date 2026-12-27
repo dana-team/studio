@@ -41,6 +41,31 @@ const (
 	PublishSuperseded = "superseded"
 )
 
+// App phases.
+const (
+	// AppActive: the app can be edited and published.
+	AppActive = "active"
+	// AppDeleting: a delete started, and studio has not yet removed all of
+	// the app's objects from the cluster; Deletion.Error says why when it
+	// stopped. Deleting the app again resumes it.
+	AppDeleting = "deleting"
+	// AppPendingDeletion: the app's objects are gone and its repository is
+	// marked for deletion; studio forgets the app once the git host has
+	// removed the repository (GitLab keeps it for its deletion delay).
+	AppPendingDeletion = "pendingDeletion"
+)
+
+// AppDeletion records an app's delete.
+type AppDeletion struct {
+	RequestedBy string
+	RequestedAt time.Time
+	// Error is why the last attempt stopped before the repository was
+	// marked for deletion; empty when it did not stop.
+	Error string
+	// Repo is set once the repository is marked for deletion.
+	Repo *RepoDeletion
+}
+
 // App is an app in studio's index (spec D12).
 type App struct {
 	ID              string
@@ -54,6 +79,24 @@ type App struct {
 	CreatedBy       string
 	CreatedAt       time.Time
 	Functions       []string
+	// Deletion is set once someone deletes the app.
+	Deletion *AppDeletion
+	// DataID names the app's data directory on NFS with its name, so a new
+	// app of a deleted app's name never opens the old app's data. Empty for
+	// apps created before it, whose directory is the bare name.
+	DataID string
+}
+
+// Phase is AppActive, AppDeleting or AppPendingDeletion.
+func (a App) Phase() string {
+	switch {
+	case a.Deletion == nil:
+		return AppActive
+	case a.Deletion.Repo == nil:
+		return AppDeleting
+	default:
+		return AppPendingDeletion
+	}
 }
 
 // Ref is the app's RepoRef.
@@ -123,6 +166,11 @@ type Store interface {
 	// AllApps lists every app, for the background jobs.
 	AllApps(ctx context.Context) ([]App, error)
 	SetAppFunctions(ctx context.Context, id string, functions []string) error
+	// SetAppDeletion records the app's delete.
+	SetAppDeletion(ctx context.Context, id string, d AppDeletion) error
+	// DeleteApp forgets the app: its row, sessions, rounds, events,
+	// overlays, publishes and lease.
+	DeleteApp(ctx context.Context, id string) error
 
 	CreateSession(ctx context.Context, s Session) error
 	GetSession(ctx context.Context, id string) (Session, error)

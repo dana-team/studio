@@ -395,8 +395,11 @@ func TestMutatingRoutes_ViewerForbidden(t *testing.T) {
 			t.Errorf("viewer POST %s: %d %v", r.path, code, body)
 		}
 	}
-	if apps, _ := se.store.ListApps(context.Background(), "c1", "ns1"); len(apps) != 1 {
-		t.Fatalf("viewer created an app: %v", apps)
+	if code, body := doJSON(se.srv, "DELETE", base+"/shop", "t-viewer", ""); code != 403 || errCode(body) != "EDIT_FORBIDDEN" {
+		t.Errorf("viewer DELETE: %d %v", code, body)
+	}
+	if apps, _ := se.store.ListApps(context.Background(), "c1", "ns1"); len(apps) != 1 || apps[0].Deletion != nil {
+		t.Fatalf("viewer created or deleted an app: %v", apps)
 	}
 }
 

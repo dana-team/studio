@@ -30,4 +30,8 @@ var migrations = []string{
 	// 2: the studio process that holds the Store (instance.Claim).
 	`CREATE TABLE instance (id INTEGER PRIMARY KEY CHECK (id = 1), holder TEXT NOT NULL);
 	INSERT INTO instance VALUES (1, '');`,
+	// 3: an app's delete (ports.AppDeletion as JSON; '' while the app is active).
+	`ALTER TABLE apps ADD COLUMN deletion TEXT NOT NULL DEFAULT '';`,
+	// 4: names the app's data directory (ports.App.DataID; '' for older apps).
+	`ALTER TABLE apps ADD COLUMN data_id TEXT NOT NULL DEFAULT '';`,
 }

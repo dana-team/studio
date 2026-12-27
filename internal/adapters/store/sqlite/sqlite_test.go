@@ -354,3 +354,147 @@ func TestStaleSessionsAndUnfinished(t *testing.T) {
 		t.Fatalf("unfinished %v", phases)
 	}
 }
+
+func TestApp_DeletionPhases(t *testing.T) {
+	s, _ := open(t)
+	if err := s.CreateApp(ctx, app()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.GetApp(ctx, "c/n/a"); got.Deletion != nil || got.Phase() != ports.AppActive {
+		t.Fatalf("new app: %+v", got.Deletion)
+	}
+	d := ports.AppDeletion{RequestedBy: "bob", RequestedAt: t0, Error: "capp-backend: 502"}
+	if err := s.SetAppDeletion(ctx, "c/n/a", d); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.GetApp(ctx, "c/n/a")
+	if got.Phase() != ports.AppDeleting || got.Deletion.RequestedBy != "bob" || !got.Deletion.RequestedAt.Equal(t0) || got.Deletion.Error != "capp-backend: 502" {
+		t.Fatalf("deleting: %+v", got.Deletion)
+	}
+	d.Error, d.Repo = "", &ports.RepoDeletion{ID: "42", MarkedAt: t0.Add(time.Minute)}
+	if err := s.SetAppDeletion(ctx, "c/n/a", d); err != nil {
+		t.Fatal(err)
+	}
+	list, _ := s.ListApps(ctx, "c", "n")
+	if len(list) != 1 || list[0].Phase() != ports.AppPendingDeletion || list[0].Deletion.Repo.ID != "42" {
+		t.Fatalf("pending: %+v", list)
+	}
+	if err := s.SetAppDeletion(ctx, "x/y/z", d); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("missing app: %v", err)
+	}
+}
+
+// DeleteApp forgets the app and everything kept about it, and nothing of
+// another app.
+func TestDeleteApp_ForgetsEverything(t *testing.T) {
+	s, _ := open(t)
+	other := app()
+	other.ID, other.Name = "c/n/b", "b"
+	for _, a := range []ports.App{app(), other} {
+		if err := s.CreateApp(ctx, a); err != nil {
+			t.Fatal(err)
+		}
+		sid := "s-" + a.Name
+		if err := s.CreateSession(ctx, ports.Session{ID: sid, AppID: a.ID, Owner: "alice", Status: ports.SessionEnded, CreatedAt: t0, LastSeen: t0}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.StartRound(ctx, sid, "hi"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.AppendEvent(ctx, sid, "x", map[string]string{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.PutOverlay(ctx, sid, "f", []byte("x")); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CreatePublish(ctx, ports.Publish{ID: "p-" + a.Name, AppID: a.ID, Phase: ports.PublishLive, StartedAt: t0, UpdatedAt: t0}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := s.AcquireLock(ctx, a.ID, sid, "alice", time.Hour, t0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.DeleteApp(ctx, "c/n/a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.GetApp(ctx, "c/n/a"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("app kept: %v", err)
+	}
+	if _, err := s.GetSession(ctx, "s-a"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("session kept: %v", err)
+	}
+	if rs, _ := s.ListRounds(ctx, "s-a"); len(rs) != 0 {
+		t.Fatalf("rounds kept: %v", rs)
+	}
+	if evs, _ := s.EventsAfter(ctx, "s-a", 0); len(evs) != 0 {
+		t.Fatalf("events kept: %v", evs)
+	}
+	if ov, _ := s.Overlay(ctx, "s-a"); len(ov.Write) != 0 {
+		t.Fatalf("overlay kept: %v", ov)
+	}
+	if ps, _ := s.ListPublishes(ctx, "c/n/a"); len(ps) != 0 {
+		t.Fatalf("publishes kept: %v", ps)
+	}
+	// The lease is gone: anyone takes the name's lease at once.
+	if _, ok, _ := s.AcquireLock(ctx, "c/n/a", "s-new", "bob", time.Minute, t0); !ok {
+		t.Fatal("lease kept")
+	}
+	// The other app is untouched.
+	if _, err := s.GetApp(ctx, "c/n/b"); err != nil {
+		t.Fatal(err)
+	}
+	if rs, _ := s.ListRounds(ctx, "s-b"); len(rs) != 1 {
+		t.Fatalf("other app's rounds: %v", rs)
+	}
+	if ps, _ := s.ListPublishes(ctx, "c/n/b"); len(ps) != 1 {
+		t.Fatalf("other app's publishes: %v", ps)
+	}
+	if err := s.DeleteApp(ctx, "c/n/a"); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("second delete: %v", err)
+	}
+}
+
+// A database from before migrations 3 and 4 keeps its apps, active and
+// without a data id, so their data stays at the bare app name.
+func TestMigrate_AppsFromBeforeDeletionAreActive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "studio.db")
+	s, err := Open(Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Roll back to schema 2 and write a row the way that schema did.
+	for _, q := range []string{
+		`ALTER TABLE apps DROP COLUMN deletion`,
+		`ALTER TABLE apps DROP COLUMN data_id`,
+		`DELETE FROM schema_version WHERE version > 2`,
+		`INSERT INTO apps VALUES ('c/n/a','c','n','a','https://g/a.git','','t','1','alice','2026-12-08T12:00:00Z','[]')`,
+	} {
+		if _, err := s.db.ExecContext(ctx, q); err != nil {
+			t.Fatal(q, err)
+		}
+	}
+	_ = s.Close()
+	s, err = Open(Options{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	got, err := s.GetApp(ctx, "c/n/a")
+	if err != nil || got.Phase() != ports.AppActive || got.DataID != "" {
+		t.Fatalf("got %+v %v", got, err)
+	}
+}
+
+func TestApp_DataIDRoundTrips(t *testing.T) {
+	s, err := Open(Options{Path: filepath.Join(t.TempDir(), "studio.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	if err := s.CreateApp(ctx, ports.App{ID: "c/n/a", Cluster: "c", Namespace: "n", Name: "a", DataID: "1042"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.GetApp(ctx, "c/n/a"); err != nil || got.DataID != "1042" {
+		t.Fatalf("got %+v %v", got, err)
+	}
+}

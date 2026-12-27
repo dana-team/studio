@@ -172,3 +172,13 @@ func TestLoad_MaxRoundDurationDefault(t *testing.T) {
 func withOrigins(list string) string {
 	return strings.Replace(minimal, "  url: https://console.example.com\n", "  url: https://console.example.com\n  extraOrigins: "+list+"\n", 1)
 }
+
+func TestLoad_RepoDeletionInterval(t *testing.T) {
+	c, err := Load(write(t, minimal), noEnv)
+	if err != nil || c.Jobs.RepoDeletionInterval != 10*time.Minute {
+		t.Fatalf("default: %v %v", c.Jobs.RepoDeletionInterval, err)
+	}
+	if _, err := Load(write(t, minimal+"jobs:\n  repoDeletionInterval: 10s\n"), noEnv); err == nil || !strings.Contains(err.Error(), "repoDeletionInterval") {
+		t.Fatalf("10s accepted: %v", err)
+	}
+}

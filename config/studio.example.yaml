@@ -53,6 +53,7 @@ agent:
 jobs:
   idleTimeout: 15m                       # default 15m; abandoned sessions end after this
   serviceUser: ""                        # an LDAP service user, when not using STUDIO_SERVICE_TOKEN
+  repoDeletionInterval: 10m              # default 10m; how often studio asks GitLab whether deleted apps' repositories are gone
 
 # Ports: each names an adapter (driver) and its options.
 store:

@@ -54,6 +54,10 @@ func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind strin
 		s.mu.Unlock()
 		return ports.Publish{}, userErr(http.StatusConflict, "PUBLISH_RUNNING", "this app is being published; try again when that publish has started")
 	}
+	if s.deleting[appID] {
+		s.mu.Unlock()
+		return ports.Publish{}, userErr(http.StatusConflict, "APP_DELETED", "this app is being deleted")
+	}
 	s.publishing[appID] = true
 	s.mu.Unlock()
 	defer func() {
@@ -63,6 +67,9 @@ func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind strin
 	}()
 	app, err := s.d.Store.GetApp(ctx, appID)
 	if err != nil {
+		return ports.Publish{}, err
+	}
+	if err := notDeleted(app); err != nil {
 		return ports.Publish{}, err
 	}
 	if s.roundRunningFor(ctx, appID) {
@@ -97,7 +104,7 @@ func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind strin
 	if err := s.d.Builder.Check(ctx, c, build); err != nil {
 		return ports.Publish{}, deployErr(err)
 	}
-	if err := s.d.Runtime.Check(ctx, c, ports.Deploy{Ref: app.Ref(), Repo: repo, Manifest: m, Image: image, PreviousFunctions: app.Functions}); err != nil {
+	if err := s.d.Runtime.Check(ctx, c, ports.Deploy{Ref: app.Ref(), Repo: repo, Manifest: m, Image: image, PreviousFunctions: app.Functions, DataID: app.DataID}); err != nil {
 		return ports.Publish{}, deployErr(err)
 	}
 	if kind == KindPublish {
@@ -127,7 +134,7 @@ func (s *Service) publish(ctx context.Context, c ports.Caller, appID, kind strin
 	p := ports.Publish{ID: newID(), AppID: app.ID, Kind: kind, CommitSHA: head, Phase: ports.PublishBuilding,
 		Message: "building " + shortSHA(head), StartedBy: c.Username, StartedAt: now, UpdatedAt: now}
 	res, err := s.d.Runtime.Apply(ctx, c, ports.Deploy{Ref: app.Ref(), Repo: repo, Revision: head, Manifest: m, Image: image,
-		PreviousFunctions: app.Functions})
+		PreviousFunctions: app.Functions, DataID: app.DataID})
 	if err != nil {
 		// The build is running: record the publish as failed, and remember
 		// every function that may exist now so a later publish removes it.

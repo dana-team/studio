@@ -10,6 +10,7 @@ package imagebuild
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -124,6 +125,23 @@ func (b *Builder) rebuild(ctx context.Context, c ports.Caller, s ports.BuildSpec
 		case <-time.After(rebuildRetries[i]):
 		}
 	}
+}
+
+// Remove deletes the app's ImageBuild. One of the app's name that pushes
+// another image is not this app's and is left alone.
+func (b *Builder) Remove(ctx context.Context, c ports.Caller, s ports.BuildSpec) error {
+	ib, err := b.existing(ctx, c, s)
+	if ib == nil && (err == nil || errors.Is(err, ports.ErrNameTaken)) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	err = b.backend.DeleteImageBuild(ctx, c, s.Ref.Cluster, s.Ref.Namespace, s.Ref.App)
+	if cappbackend.IsNotFound(err) {
+		return nil
+	}
+	return err
 }
 
 // Status reports the build of the revision the spec names: succeeded once

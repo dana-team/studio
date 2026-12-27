@@ -90,10 +90,12 @@ type Service struct {
 	closed  bool
 	// starting holds this process's session starts, by session id; starts
 	// counts them, for Close.
-	starting map[string]context.CancelFunc
+	starting map[string]*start
 	starts   sync.WaitGroup
-	// publishing holds the apps with a publish or sync in progress.
+	// publishing holds the apps with a publish or sync in progress;
+	// deleting those with a delete in progress.
 	publishing map[string]bool
+	deleting   map[string]bool
 
 	// access caches each app's login rules (AppAccess), by app id.
 	accessMu sync.Mutex
@@ -103,6 +105,15 @@ type Service struct {
 type cachedAccess struct {
 	auth    manifest.Auth
 	expires time.Time
+}
+
+// start is one session start in progress in this process.
+type start struct {
+	cancel context.CancelFunc
+	// done is closed once the start has returned and cleaned up after itself.
+	done chan struct{}
+	// appDeleted is set when a delete of the app cancelled the start.
+	appDeleted bool
 }
 
 type runningRound struct {
@@ -118,8 +129,8 @@ func New(d Deps) *Service {
 	if d.Log == nil {
 		d.Log = slog.Default()
 	}
-	return &Service{d: d, bus: newBus(), running: map[string]*runningRound{}, starting: map[string]context.CancelFunc{}, logs: map[string]context.CancelFunc{}, trees: map[string]cachedTree{},
-		access: map[string]cachedAccess{}, publishing: map[string]bool{}}
+	return &Service{d: d, bus: newBus(), running: map[string]*runningRound{}, starting: map[string]*start{}, logs: map[string]context.CancelFunc{}, trees: map[string]cachedTree{},
+		access: map[string]cachedAccess{}, publishing: map[string]bool{}, deleting: map[string]bool{}}
 }
 
 // Close cancels session starts, running rounds and log forwarding, and waits
@@ -132,8 +143,8 @@ func (s *Service) Close() {
 		r.cancel()
 		waits = append(waits, r.done)
 	}
-	for _, cancel := range s.starting {
-		cancel()
+	for _, st := range s.starting {
+		st.cancel()
 	}
 	for id, stop := range s.logs {
 		stop()
@@ -175,6 +186,19 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// dataID names a new app's data directory: the repository's id on the git
+// host, so an app adopted from its repository finds its data again while a
+// new repository of a deleted app's name gets a new directory; a random id
+// when the host gave none.
+func dataID(repo ports.Repo) string {
+	if repoIDChars.MatchString(repo.ID) {
+		return repo.ID
+	}
+	return newID()
+}
+
+var repoIDChars = regexp.MustCompile(`^[a-zA-Z0-9]{1,64}$`)
+
 // ── apps ──
 
 var appName = regexp.MustCompile(`^[a-z]([-a-z0-9]{0,38}[a-z0-9])?$`)
@@ -208,7 +232,12 @@ func (s *Service) CreateApp(ctx context.Context, c ports.Caller, cluster, ns, na
 		return ports.App{}, nil, err
 	}
 	ref := ports.RepoRef{Cluster: cluster, Namespace: ns, App: name}
-	if _, err := s.d.Store.GetApp(ctx, ref.ID()); err == nil {
+	if existing, err := s.d.Store.GetApp(ctx, ref.ID()); err == nil {
+		if existing.Phase() != ports.AppActive {
+			// Its repository still exists until the git host removes it.
+			return ports.App{}, nil, userErr(http.StatusConflict, "APP_PENDING_DELETION",
+				"the app %s is being deleted; its name is free again once its repository is gone (GitLab keeps it for its deletion delay)", name)
+		}
 		return ports.App{}, nil, fmt.Errorf("app %s: %w", ref.ID(), ports.ErrExists)
 	} else if !errors.Is(err, ports.ErrNotFound) {
 		return ports.App{}, nil, err
@@ -223,6 +252,10 @@ func (s *Service) CreateApp(ctx context.Context, c ports.Caller, cluster, ns, na
 		return ports.App{}, nil, deployErr(err)
 	}
 	repo, _, err := s.d.Git.EnsureRepo(ctx, ref)
+	if errors.Is(err, ports.ErrRepoPendingDeletion) {
+		return ports.App{}, nil, userErr(http.StatusConflict, "REPO_PENDING_DELETION",
+			"the repository for %s is marked for deletion in GitLab; choose another name, or restore the project in GitLab first", name)
+	}
 	if err != nil {
 		return ports.App{}, nil, err
 	}
@@ -259,6 +292,7 @@ func (s *Service) CreateApp(ctx context.Context, c ports.Caller, cluster, ns, na
 	app := ports.App{
 		ID: ref.ID(), Cluster: cluster, Namespace: ns, Name: name, CloneURL: repo.CloneURL, WebURL: repo.WebURL,
 		Template: m.Spec.Template.Name, TemplateVersion: m.Spec.Template.Version, CreatedBy: c.Username, CreatedAt: s.d.Now().UTC(),
+		DataID: dataID(repo),
 	}
 	for _, f := range m.Spec.Functions {
 		app.Functions = append(app.Functions, f.Name)
@@ -331,17 +365,25 @@ func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string
 		s.mu.Unlock()
 		return ports.Session{}, false, shuttingDown
 	}
-	s.starting[id] = cancel
+	st := &start{cancel: cancel, done: make(chan struct{})}
+	s.starting[id] = st
 	s.starts.Add(1)
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
 		delete(s.starting, id)
 		s.mu.Unlock()
+		close(st.done)
 		s.starts.Done()
 	}()
 	sess, reattached, err := s.startSession(sctx, c, appID, id)
-	if err != nil && sctx.Err() != nil && ctx.Err() == nil { // cancelled by Close
+	s.mu.Lock()
+	appDeleted := st.appDeleted
+	s.mu.Unlock()
+	switch {
+	case appDeleted: // cancelled by a delete of the app (cancelStart)
+		return ports.Session{}, false, userErr(http.StatusConflict, "APP_DELETED", "the app was deleted while your session was starting")
+	case err != nil && sctx.Err() != nil && ctx.Err() == nil: // cancelled by Close
 		err = shuttingDown
 	}
 	return sess, reattached, err
@@ -350,6 +392,9 @@ func (s *Service) StartSession(ctx context.Context, c ports.Caller, appID string
 func (s *Service) startSession(ctx context.Context, c ports.Caller, appID, id string) (ports.Session, bool, error) {
 	app, err := s.d.Store.GetApp(ctx, appID)
 	if err != nil {
+		return ports.Session{}, false, err
+	}
+	if err := notDeleted(app); err != nil {
 		return ports.Session{}, false, err
 	}
 	now := s.d.Now()
@@ -702,6 +747,9 @@ func (s *Service) AppAccess(ctx context.Context, appID string) (ports.App, manif
 	app, err := s.d.Store.GetApp(ctx, appID)
 	if err != nil {
 		return ports.App{}, manifest.Auth{}, err
+	}
+	if app.Phase() != ports.AppActive {
+		return ports.App{}, manifest.Auth{}, ports.ErrNotFound
 	}
 	// App users far outnumber editors, and a git read fetches the whole
 	// repository under the git adapter's few slots: the rules are read at

@@ -109,6 +109,10 @@ func (r *Runner) Run(ctx context.Context, name string) (Report, error) {
 			return rep, err
 		}
 		for _, a := range apps {
+			if a.Phase() != ports.AppActive {
+				rep.Skipped++ // being deleted
+				continue
+			}
 			if _, err := r.Access.Sync(ctx, svc, a.Ref()); err != nil {
 				rep.fail("app "+a.ID, err)
 				continue
