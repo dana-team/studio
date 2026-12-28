@@ -333,3 +333,21 @@ func as[T any](v any) T {
 	x, _ := v.(T)
 	return x
 }
+
+// An app with a data id gets its own directory, so a new app of a deleted
+// app's name never mounts the old app's data; older apps keep the bare name.
+func TestApply_DataDirectoryHasTheDataID(t *testing.T) {
+	be, rt := setup(t)
+	d := deploy(parse(t, baseManifest), "abc123")
+	d.DataID = "1042"
+	if _, err := rt.Apply(ctx, alice, d); err != nil {
+		t.Fatal(err)
+	}
+	want := js([]map[string]any{{"name": "data", "server": "nfs.example.com", "path": "/exports/rcs-apps/c1/ns1/shop_1042", "capacity": "1Gi"}})
+	if got := js(be.Last("capps", "shop")["nfsVolumes"]); !equalJSON(got, want) {
+		t.Fatalf("nfsVolumes = %v, want %v", got, want)
+	}
+	if DataDir("shop", "") != "shop" {
+		t.Fatal("an app without a data id moved its data")
+	}
+}

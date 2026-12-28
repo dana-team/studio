@@ -122,26 +122,45 @@ func notFound(err error) error {
 
 func (s *Store) CreateApp(ctx context.Context, a ports.App) error {
 	fns, _ := json.Marshal(nonNil(a.Functions))
-	_, err := s.db.ExecContext(ctx, `INSERT INTO apps VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
-		a.ID, a.Cluster, a.Namespace, a.Name, a.CloneURL, a.WebURL, a.Template, a.TemplateVersion, a.CreatedBy, ts(a.CreatedAt), string(fns))
+	del, err := deletionJSON(a.Deletion)
+	if err != nil {
+		return err
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO apps (`+appCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		a.ID, a.Cluster, a.Namespace, a.Name, a.CloneURL, a.WebURL, a.Template, a.TemplateVersion, a.CreatedBy, ts(a.CreatedAt), string(fns), del, a.DataID)
 	if isUnique(err) {
 		return ports.ErrExists
 	}
 	return err
 }
 
-const appCols = `id, cluster, namespace, name, clone_url, web_url, template, template_version, created_by, created_at, functions`
+const appCols = `id, cluster, namespace, name, clone_url, web_url, template, template_version, created_by, created_at, functions, deletion, data_id`
 
 func scanApp(row interface{ Scan(...any) error }) (ports.App, error) {
 	var a ports.App
-	var created, fns string
-	err := row.Scan(&a.ID, &a.Cluster, &a.Namespace, &a.Name, &a.CloneURL, &a.WebURL, &a.Template, &a.TemplateVersion, &a.CreatedBy, &created, &fns)
+	var created, fns, del string
+	err := row.Scan(&a.ID, &a.Cluster, &a.Namespace, &a.Name, &a.CloneURL, &a.WebURL, &a.Template, &a.TemplateVersion, &a.CreatedBy, &created, &fns, &del, &a.DataID)
 	if err != nil {
 		return a, notFound(err)
 	}
 	a.CreatedAt = parseTS(created)
 	_ = json.Unmarshal([]byte(fns), &a.Functions)
+	if del != "" {
+		a.Deletion = new(ports.AppDeletion)
+		if err := json.Unmarshal([]byte(del), a.Deletion); err != nil {
+			return a, fmt.Errorf("app %s: deletion: %w", a.ID, err)
+		}
+	}
 	return a, nil
+}
+
+// deletionJSON is the deletion column, empty while the app is active.
+func deletionJSON(d *ports.AppDeletion) (string, error) {
+	if d == nil {
+		return "", nil
+	}
+	b, err := json.Marshal(d)
+	return string(b), err
 }
 
 func (s *Store) GetApp(ctx context.Context, id string) (ports.App, error) {
@@ -176,6 +195,45 @@ func (s *Store) apps(ctx context.Context, query string, args ...any) ([]ports.Ap
 func (s *Store) SetAppFunctions(ctx context.Context, id string, functions []string) error {
 	fns, _ := json.Marshal(nonNil(functions))
 	return s.exec1(ctx, `UPDATE apps SET functions = ? WHERE id = ?`, string(fns), id)
+}
+
+func (s *Store) SetAppDeletion(ctx context.Context, id string, d ports.AppDeletion) error {
+	del, err := deletionJSON(&d)
+	if err != nil {
+		return err
+	}
+	return s.exec1(ctx, `UPDATE apps SET deletion = ? WHERE id = ?`, del, id)
+}
+
+// DeleteApp removes the app and everything studio kept about it, in one
+// transaction.
+func (s *Store) DeleteApp(ctx context.Context, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `DELETE FROM apps WHERE id = ?`, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ports.ErrNotFound
+	}
+	sessions := `SELECT id FROM sessions WHERE app_id = ?`
+	for _, q := range []string{
+		`DELETE FROM rounds WHERE session_id IN (` + sessions + `)`,
+		`DELETE FROM events WHERE session_id IN (` + sessions + `)`,
+		`DELETE FROM overlay WHERE session_id IN (` + sessions + `)`,
+		`DELETE FROM sessions WHERE app_id = ?`,
+		`DELETE FROM publishes WHERE app_id = ?`,
+		`DELETE FROM locks WHERE app_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func nonNil(v []string) []string {

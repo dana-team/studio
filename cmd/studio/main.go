@@ -133,11 +133,17 @@ func run(path string, log *slog.Logger) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	// Apps pending deletion are forgotten once GitLab has removed their
+	// repository; the process that holds the store checks.
+	deletions, stopDeletions := context.WithCancel(ctx)
+	defer stopDeletions()
+	go sessions.RunDeletions(deletions, cfg.Jobs.RepoDeletionInterval)
 	// Losing the store puts this process on standby until Knative stops it.
 	// It does not exit: the container would restart and claim the store
 	// back from the newer process, and the two would take turns.
 	go inst.Watch(ctx, 5*time.Second, func() {
 		log.Warn("a newer studio process claimed the store; on standby until stopped")
+		stopDeletions()
 		srv.Standby()
 		sessions.Close()
 	})

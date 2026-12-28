@@ -89,3 +89,54 @@ func equalAny(a, b map[string]any) bool {
 	}
 	return true
 }
+
+// Remove deletes what a publish deployed, and nothing that is not the
+// app's: another app's, or a hand-made object of one of its names.
+func TestRemove_DeletesOnlyTheAppsObjects(t *testing.T) {
+	be, rt := setup(t)
+	d := deploy(parse(t, baseManifest+functions), "r1")
+	if _, err := rt.Apply(ctx, alice, d); err != nil {
+		t.Fatal(err)
+	}
+	// "gone" was deployed once and is missing now; "hand" is a function of
+	// the app's name pattern that someone else made.
+	be.Put("ns1", "cfunc/functions", "shop-hand", map[string]any{"name": "shop-hand", "labels": map[string]any{AppLabel: "other"}})
+	d.PreviousFunctions = []string{"report", "hook", "gone", "hand"}
+	if err := rt.Remove(ctx, alice, d); err != nil {
+		t.Fatal(err)
+	}
+	for _, o := range []struct{ kind, name string }{
+		{"capps", "shop"}, {"secrets", "studio-rt-shop"}, {"cfunc/functions", "shop-report"}, {"cfunc/functions", "shop-hook"},
+	} {
+		if be.Get("ns1", o.kind, o.name) != nil {
+			t.Errorf("%s %s kept", o.kind, o.name)
+		}
+	}
+	if be.Get("ns1", "cfunc/functions", "shop-hand") == nil {
+		t.Fatal("another app's function deleted")
+	}
+	// Removing again finds nothing to do.
+	if err := rt.Remove(ctx, alice, d); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+}
+
+func TestRemove_LeavesForeignCappAndSecret(t *testing.T) {
+	be, rt := setup(t)
+	be.Put("ns1", "capps", "shop", map[string]any{"name": "shop", "image": "nginx"})
+	be.Put("ns1", "secrets", "studio-rt-shop", map[string]any{"name": "studio-rt-shop", "labels": map[string]any{AppLabel: "other"}})
+	if err := rt.Remove(ctx, alice, ports.Deploy{Ref: ref, Image: "registry.example.com/rcs-apps/c1/ns1/shop"}); err != nil {
+		t.Fatal(err)
+	}
+	if be.Get("ns1", "capps", "shop") == nil || be.Get("ns1", "secrets", "studio-rt-shop") == nil {
+		t.Fatal("a foreign object was deleted")
+	}
+	// A Capp from before labels that tracks the app's image is the app's.
+	be.Put("ns1", "capps", "shop", map[string]any{"name": "shop", "imageUpdate": map[string]any{"repository": "registry.example.com/rcs-apps/c1/ns1/shop"}})
+	if err := rt.Remove(ctx, alice, ports.Deploy{Ref: ref, Image: "registry.example.com/rcs-apps/c1/ns1/shop"}); err != nil {
+		t.Fatal(err)
+	}
+	if be.Get("ns1", "capps", "shop") != nil {
+		t.Fatal("the app's own Capp from before labels was kept")
+	}
+}

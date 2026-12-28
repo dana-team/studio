@@ -2,10 +2,12 @@ package gitlab
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -20,10 +22,38 @@ type fakeGitLab struct {
 	projects map[string]bool
 	posts    []string
 	nextID   int
+	// ids and marked hold each project's id and deletion mark; gone holds
+	// the ids GitLab has removed. deletes lists DELETE calls by id.
+	ids     map[string]int
+	marked  map[string]bool
+	deletes []string
+}
+
+// byID is the full path of the project with that id.
+func (f *fakeGitLab) byID(id string) (string, bool) {
+	for full, n := range f.ids {
+		if strconv.Itoa(n) == id && f.projects[full] {
+			return full, true
+		}
+	}
+	return "", false
+}
+
+func (f *fakeGitLab) writeProject(w http.ResponseWriter, full string) {
+	if f.ids[full] == 0 {
+		f.nextID++
+		f.ids[full] = f.nextID
+	}
+	marked := ""
+	if f.marked[full] {
+		marked = "2026-12-27"
+	}
+	_, _ = fmt.Fprintf(w, `{"id":%d,"http_url_to_repo":"https://gitlab/%s.git","web_url":"https://gitlab/%s","marked_for_deletion_on":%q}`,
+		f.ids[full], full, full, marked)
 }
 
 func newFakeGitLab(t *testing.T, groups ...string) (*fakeGitLab, *Provider) {
-	f := &fakeGitLab{groups: map[string]int{}, projects: map[string]bool{}, nextID: 100}
+	f := &fakeGitLab{groups: map[string]int{}, projects: map[string]bool{}, nextID: 100, ids: map[string]int{}, marked: map[string]bool{}}
 	for _, g := range groups {
 		f.nextID++
 		f.groups[g] = f.nextID
@@ -74,11 +104,25 @@ func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		_, _ = io.WriteString(w, `[]`)
 	case r.Method == "GET" && strings.HasPrefix(path, "/api/v4/projects/"):
 		full := unescape(strings.TrimPrefix(path, "/api/v4/projects/"))
+		if byID, ok := f.byID(full); ok {
+			full = byID
+		}
 		if f.projects[full] {
-			_, _ = fmt.Fprintf(w, `{"http_url_to_repo":"https://gitlab/%s.git","web_url":"https://gitlab/%s"}`, full, full)
+			f.writeProject(w, full)
 			return
 		}
 		w.WriteHeader(404)
+	case r.Method == "DELETE" && strings.HasPrefix(path, "/api/v4/projects/"):
+		id := strings.TrimPrefix(path, "/api/v4/projects/")
+		f.deletes = append(f.deletes, id)
+		full, ok := f.byID(id)
+		if !ok {
+			w.WriteHeader(404)
+			return
+		}
+		f.marked[full] = true
+		w.WriteHeader(202)
+		_, _ = io.WriteString(w, `{"message":"202 Accepted"}`)
 	case r.Method == "POST" && path == "/api/v4/projects":
 		var parent string
 		nsID, _ := body["namespace_id"].(float64)
@@ -95,7 +139,7 @@ func (f *fakeGitLab) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		f.projects[full] = true
 		f.posts = append(f.posts, "project "+full)
-		_, _ = fmt.Fprintf(w, `{"http_url_to_repo":"https://gitlab/%s.git","web_url":"https://gitlab/%s"}`, full, full)
+		f.writeProject(w, full)
 	default:
 		w.WriteHeader(404)
 	}
@@ -137,5 +181,97 @@ func TestAuthorFor_PrivateCommitEmail(t *testing.T) {
 	a, err = p.AuthorFor(ctx, "zed")
 	if err != nil || a.Name != "zed" || a.Email != "zed@users.noreply."+host {
 		t.Fatalf("unknown user: %+v %v", a, err)
+	}
+}
+
+func TestDeleteRepo_MarksOnceThenGoneByID(t *testing.T) {
+	f, p := newFakeGitLab(t, "rcs-apps", "rcs-apps/c1", "rcs-apps/c1/ns1")
+	ref := ports.RepoRef{Cluster: "c1", Namespace: "ns1", App: "app"}
+	repo, _, err := p.EnsureRepo(ctx, ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := p.DeleteRepo(ctx, repo)
+	id := strconv.Itoa(f.ids["rcs-apps/c1/ns1/app"])
+	if err != nil || d.ID != id || !f.marked["rcs-apps/c1/ns1/app"] {
+		t.Fatalf("delete: %+v %v", d, err)
+	}
+	// Deleting again finds the mark and sends no second DELETE.
+	if d2, err := p.DeleteRepo(ctx, repo); err != nil || d2.ID != id || len(f.deletes) != 1 {
+		t.Fatalf("again: %+v %v deletes %v", d2, err, f.deletes)
+	}
+	if gone, err := p.RepoGone(ctx, d); err != nil || gone {
+		t.Fatalf("still marked: %v %v", gone, err)
+	}
+	// GitLab may rename a marked project: the id still finds it.
+	f.mu.Lock()
+	delete(f.projects, "rcs-apps/c1/ns1/app")
+	f.projects["rcs-apps/c1/ns1/app-deletion_scheduled-"+id] = true
+	f.ids["rcs-apps/c1/ns1/app-deletion_scheduled-"+id] = f.ids["rcs-apps/c1/ns1/app"]
+	f.mu.Unlock()
+	if gone, err := p.RepoGone(ctx, d); err != nil || gone {
+		t.Fatalf("renamed: %v %v", gone, err)
+	}
+	f.mu.Lock()
+	f.projects = map[string]bool{}
+	f.mu.Unlock()
+	if gone, err := p.RepoGone(ctx, d); err != nil || !gone {
+		t.Fatalf("removed: %v %v", gone, err)
+	}
+	if _, err := p.DeleteRepo(ctx, repo); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("missing project: %v", err)
+	}
+}
+
+// A project marked for deletion outside studio is never adopted.
+func TestEnsureRepo_RefusesProjectMarkedForDeletion(t *testing.T) {
+	f, p := newFakeGitLab(t, "rcs-apps", "rcs-apps/c1", "rcs-apps/c1/ns1")
+	f.projects["rcs-apps/c1/ns1/app"] = true
+	f.marked["rcs-apps/c1/ns1/app"] = true
+	_, _, err := p.EnsureRepo(ctx, ports.RepoRef{Cluster: "c1", Namespace: "ns1", App: "app"})
+	if !errors.Is(err, ports.ErrRepoPendingDeletion) || len(f.posts) != 0 {
+		t.Fatalf("got %v posts %v", err, f.posts)
+	}
+}
+
+func TestRepoGone_RejectsNonNumericID(t *testing.T) {
+	_, p := newFakeGitLab(t, "rcs-apps")
+	if _, err := p.RepoGone(ctx, ports.RepoDeletion{ID: "rcs-apps/c1/ns1/app"}); err == nil {
+		t.Fatal("a path was taken as an id")
+	}
+}
+
+// A project restored after studio marked it is marked again; one still
+// marked is left alone; one removed is not found.
+func TestMarkRepoAgain(t *testing.T) {
+	f, p := newFakeGitLab(t, "rcs-apps", "rcs-apps/c1", "rcs-apps/c1/ns1")
+	repo, _, err := p.EnsureRepo(ctx, ports.RepoRef{Cluster: "c1", Namespace: "ns1", App: "app"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := p.DeleteRepo(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if repo.ID == "" || repo.ID != d.ID {
+		t.Fatalf("EnsureRepo gave id %q, the project's is %q", repo.ID, d.ID)
+	}
+	if again, err := p.MarkRepoAgain(ctx, d); err != nil || again || len(f.deletes) != 1 {
+		t.Fatalf("still marked: %v %v deletes %v", again, err, f.deletes)
+	}
+	f.mu.Lock()
+	delete(f.marked, "rcs-apps/c1/ns1/app") // restored in GitLab
+	f.mu.Unlock()
+	if again, err := p.MarkRepoAgain(ctx, d); err != nil || !again || len(f.deletes) != 2 || !f.marked["rcs-apps/c1/ns1/app"] {
+		t.Fatalf("restored: %v %v deletes %v", again, err, f.deletes)
+	}
+	f.mu.Lock()
+	f.projects = map[string]bool{}
+	f.mu.Unlock()
+	if _, err := p.MarkRepoAgain(ctx, d); !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("removed: %v", err)
+	}
+	if _, err := p.MarkRepoAgain(ctx, ports.RepoDeletion{ID: "rcs-apps/c1/ns1/app"}); err == nil {
+		t.Fatal("a path was taken as an id")
 	}
 }

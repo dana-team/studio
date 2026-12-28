@@ -323,10 +323,20 @@ func (r *Runtime) cappRequest(d ports.Deploy) capps.CappRequest {
 		ScaleSpec: capps.ScaleSpec{MaxReplicas: &one, ActivationScale: &one},
 		Env:       env,
 		NFSVolumes: []capps.NFSVolume{{Name: "data", Server: r.cfg.NFS.Server, Capacity: r.cfg.NFS.Capacity,
-			Path: path.Join(r.cfg.NFS.ExportPath, ref.Cluster, ref.Namespace, ref.App)}},
+			Path: path.Join(r.cfg.NFS.ExportPath, ref.Cluster, ref.Namespace, DataDir(ref.App, d.DataID))}},
 		VolumeMounts:     []capps.VolumeMount{{Name: "data", MountPath: dataPath}},
 		ImagePullSecrets: []string{r.refs.Registry},
 	}
+}
+
+// DataDir is the app's directory under <exportPath>/<cluster>/<namespace>:
+// <app>_<dataID>, or <app> for an app created before data ids. App names
+// have no underscore, so neither form can be another app's.
+func DataDir(app, dataID string) string {
+	if dataID == "" {
+		return app
+	}
+	return app + "_" + dataID
 }
 
 // applyCapp creates the Capp, or replaces its spec when it exists.
@@ -403,6 +413,42 @@ func (r *Runtime) Status(ctx context.Context, c ports.Caller, ref ports.RepoRef)
 		st.Message = msg
 	}
 	return st, nil
+}
+
+// Remove deletes the app's functions, then its main Capp, then its runtime
+// Secret, which the others mount. An object of those names that is not this
+// app's (ErrNameTaken) is left alone, so a delete never removes another
+// app's or a hand-made object; a missing one is fine.
+func (r *Runtime) Remove(ctx context.Context, c ports.Caller, d ports.Deploy) error {
+	ref := d.Ref
+	gone := func(err error) bool { return cappbackend.IsNotFound(err) || errors.Is(err, ports.ErrNameTaken) }
+	for _, fn := range d.PreviousFunctions {
+		name := FunctionName(ref.App, fn)
+		if err := r.ownFunction(ctx, c, d, fn); gone(err) {
+			continue
+		} else if err != nil {
+			return fmt.Errorf("reading function %s: %w", name, err)
+		}
+		if err := r.backend.DeleteFunction(ctx, c, ref.Cluster, ref.Namespace, name); err != nil && !cappbackend.IsNotFound(err) {
+			return fmt.Errorf("deleting function %s: %w", name, err)
+		}
+	}
+	if err := r.ownCapp(ctx, c, d); err != nil && !gone(err) {
+		return fmt.Errorf("reading Capp %s: %w", ref.App, err)
+	} else if err == nil {
+		if err := r.backend.DeleteCapp(ctx, c, ref.Cluster, ref.Namespace, ref.App); err != nil && !cappbackend.IsNotFound(err) {
+			return fmt.Errorf("deleting Capp %s: %w", ref.App, err)
+		}
+	}
+	name := SecretName(ref.App)
+	if _, err := r.secret(ctx, c, ref); err != nil && !gone(err) {
+		return fmt.Errorf("reading Secret %s: %w", name, err)
+	} else if err == nil {
+		if err := r.backend.DeleteSecret(ctx, c, ref.Cluster, ref.Namespace, name); err != nil && !cappbackend.IsNotFound(err) {
+			return fmt.Errorf("deleting Secret %s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 var _ ports.Runtime = (*Runtime)(nil)

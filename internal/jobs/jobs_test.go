@@ -350,3 +350,20 @@ func TestFromEnv(t *testing.T) {
 		t.Fatalf("credential %T", cred)
 	}
 }
+
+// An app being deleted is not synced: its repository is going away.
+func TestAccessSync_SkipsAppsBeingDeleted(t *testing.T) {
+	e := newEnv(t)
+	a, b := e.app(t, "a"), e.app(t, "b")
+	if err := e.store.SetAppDeletion(ctx, b.ID, ports.AppDeletion{RequestedBy: "alice", RequestedAt: e.now}); err != nil {
+		t.Fatal(err)
+	}
+	before := len(e.access.Calls)
+	rep, err := e.runner.Run(ctx, AccessSync)
+	if err != nil || rep.Done != 1 || rep.Skipped != 1 {
+		t.Fatalf("report %+v %v", rep, err)
+	}
+	if got := e.access.Calls[before:]; !slices.Equal(got, []ports.RepoRef{a.Ref()}) {
+		t.Fatalf("synced %v", got)
+	}
+}

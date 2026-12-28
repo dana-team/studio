@@ -14,6 +14,9 @@ type Builder struct {
 	Statuses []ports.BuildStatus
 	Err      error
 	CheckErr error
+	// Removed lists Remove calls; RemoveErr is what Remove returns.
+	Removed   []ports.BuildSpec
+	RemoveErr error
 }
 
 func (b *Builder) Check(ctx context.Context, c ports.Caller, s ports.BuildSpec) error {
@@ -42,6 +45,14 @@ func (b *Builder) Status(ctx context.Context, c ports.Caller, ref ports.RepoRef)
 	return s, nil
 }
 
+// Remove records the build it removes; RemoveErr is what it returns.
+func (b *Builder) Remove(ctx context.Context, c ports.Caller, s ports.BuildSpec) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.Removed = append(b.Removed, s)
+	return b.RemoveErr
+}
+
 // Runtime records deploys; Statuses is what Status returns next (the last repeats).
 type Runtime struct {
 	mu       sync.Mutex
@@ -52,6 +63,16 @@ type Runtime struct {
 	CheckErr error
 	// Partial is the functions Apply reports with Err.
 	Partial []string
+	// Removed lists Remove calls; RemoveErr is what Remove returns.
+	Removed   []ports.Deploy
+	RemoveErr error
+}
+
+func (r *Runtime) Remove(ctx context.Context, c ports.Caller, d ports.Deploy) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.Removed = append(r.Removed, d)
+	return r.RemoveErr
 }
 
 func (r *Runtime) Check(ctx context.Context, c ports.Caller, d ports.Deploy) error {

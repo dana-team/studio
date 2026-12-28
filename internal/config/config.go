@@ -72,6 +72,11 @@ type Config struct {
 		// and its workspace deleted, once its lease has expired.
 		IdleTimeout time.Duration `yaml:"idleTimeout"`
 		ServiceUser string        `yaml:"serviceUser"`
+		// RepoDeletionInterval: how often studio asks the git host whether
+		// the repositories of apps pending deletion are gone (default 10m).
+		// This job runs in studio's process, needs no service credential,
+		// and runs whether or not STUDIO_JOBS_TOKEN is set.
+		RepoDeletionInterval time.Duration `yaml:"repoDeletionInterval"`
 	} `yaml:"jobs"`
 	Agent struct {
 		MaxSteps         int `yaml:"maxSteps"`
@@ -162,6 +167,9 @@ func (c *Config) defaults() {
 	if c.Jobs.IdleTimeout == 0 {
 		c.Jobs.IdleTimeout = 15 * time.Minute
 	}
+	if c.Jobs.RepoDeletionInterval == 0 {
+		c.Jobs.RepoDeletionInterval = 10 * time.Minute
+	}
 	if c.Agent.MaxRoundDuration == 0 {
 		c.Agent.MaxRoundDuration = 20 * time.Minute
 	}
@@ -193,6 +201,9 @@ func (c *Config) validate() error {
 	}
 	if c.Jobs.IdleTimeout < 2*time.Minute {
 		errs = append(errs, errors.New("jobs.idleTimeout must be at least 2m, a session's lease"))
+	}
+	if c.Jobs.RepoDeletionInterval < time.Minute {
+		errs = append(errs, errors.New("jobs.repoDeletionInterval must be at least 1m"))
 	}
 	for i, cl := range c.Clusters {
 		if cl.Name == "" {

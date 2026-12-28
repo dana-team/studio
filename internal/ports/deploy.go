@@ -57,6 +57,9 @@ type Builder interface {
 	// already built; a revision whose last build failed is built again.
 	Ensure(ctx context.Context, caller Caller, spec BuildSpec) error
 	Status(ctx context.Context, caller Caller, ref RepoRef) (BuildStatus, error)
+	// Remove deletes the app's build. One of the app's name that is not this
+	// app's (another output image) is left alone; a missing one is fine.
+	Remove(ctx context.Context, caller Caller, spec BuildSpec) error
 }
 
 // Deploy is what the runtime deploys for one publish.
@@ -67,6 +70,8 @@ type Deploy struct {
 	Manifest          *manifest.Manifest
 	Image             string
 	PreviousFunctions []string
+	// DataID is the app's App.DataID.
+	DataID string
 }
 
 // DeployResult lists the functions deployed and the app's URL.
@@ -94,6 +99,11 @@ type Runtime interface {
 	// created or updated.
 	Apply(ctx context.Context, caller Caller, d Deploy) (DeployResult, error)
 	Status(ctx context.Context, caller Caller, ref RepoRef) (RuntimeStatus, error)
+	// Remove deletes what Apply deployed for the app: d.PreviousFunctions,
+	// the main Capp and the runtime Secret. Objects of those names that are
+	// not this app's are left alone; missing ones are fine. Repo and Image
+	// tell an object from before app labels by what it runs.
+	Remove(ctx context.Context, caller Caller, d Deploy) error
 }
 
 // AppAuthProvider gives generated apps the settings of their login (spec D11).

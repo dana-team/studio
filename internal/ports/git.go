@@ -3,6 +3,7 @@ package ports
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 // Branch names (spec D7).
@@ -15,7 +16,19 @@ var (
 	ErrBranchNotFound = errors.New("branch not found")
 	ErrBaseMoved      = errors.New("branch moved since it was read")
 	ErrMergeConflict  = errors.New("merge conflict")
+	// ErrRepoPendingDeletion: the repository is marked for deletion on the
+	// git host; it cannot be used for an app until the host removes it.
+	ErrRepoPendingDeletion = errors.New("the repository is marked for deletion")
 )
+
+// RepoDeletion is a repository marked for deletion on the git host.
+type RepoDeletion struct {
+	// ID is the host's id of the repository: it keeps naming the repository
+	// if the host renames it when marking it, to free its path.
+	ID string
+	// MarkedAt is when studio marked it (set by studio's core).
+	MarkedAt time.Time
+}
 
 // Author is the user a commit is authored as.
 type Author struct {
@@ -29,6 +42,9 @@ type Repo struct {
 	Ref      RepoRef
 	CloneURL string
 	WebURL   string
+	// ID is the host's id of the repository, when EnsureRepo knows it: a new
+	// repository of the same name gets a new one.
+	ID string
 }
 
 // MergeResult is a merge's commit and the paths that conflicted.
@@ -50,6 +66,16 @@ type GitProvider interface {
 	Merge(ctx context.Context, repo Repo, from, into string, author Author, message string, allowConflicts bool) (MergeResult, error)
 	// CreateBranch creates name at from's head; it does nothing when name exists.
 	CreateBranch(ctx context.Context, repo Repo, name, from string) error
+	// DeleteRepo marks the repository for deletion (GitLab keeps it for its
+	// deletion delay, then removes it). A repository already marked is not
+	// marked again. A repository that does not exist gives ErrNotFound.
+	DeleteRepo(ctx context.Context, repo Repo) (RepoDeletion, error)
+	// RepoGone reports whether the host has removed the repository.
+	RepoGone(ctx context.Context, d RepoDeletion) (bool, error)
+	// MarkRepoAgain marks the repository for deletion again when someone
+	// restored it on the host, and reports whether it did. A repository the
+	// host has removed gives ErrNotFound.
+	MarkRepoAgain(ctx context.Context, d RepoDeletion) (bool, error)
 }
 
 // SyncReport says what an access sync changed.

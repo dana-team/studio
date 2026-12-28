@@ -191,3 +191,25 @@ func TestImageRefs(t *testing.T) {
 		}
 	}
 }
+
+func TestRemove_DeletesOnlyTheAppsBuild(t *testing.T) {
+	be, client := backendtest.New(t)
+	b := New(client)
+	if err := b.Remove(ctx, alice, spec("")); err != nil {
+		t.Fatalf("no build: %v", err)
+	}
+	be.Put("ns1", "imagebuilds", "shop", stored("x", "registry.example.com/team/shop", nil))
+	if err := b.Remove(ctx, alice, spec("")); err != nil {
+		t.Fatalf("foreign build: %v", err)
+	}
+	if be.Get("ns1", "imagebuilds", "shop") == nil || len(be.WritesOf("imagebuilds")) != 0 {
+		t.Fatalf("foreign build deleted: %v", be.WritesOf("imagebuilds"))
+	}
+	be.Put("ns1", "imagebuilds", "shop", stored("aaa", repo+":aaa", nil))
+	if err := b.Remove(ctx, alice, spec("")); err != nil {
+		t.Fatal(err)
+	}
+	if be.Get("ns1", "imagebuilds", "shop") != nil || !slices.Equal(be.WritesOf("imagebuilds"), []string{"DELETE shop"}) {
+		t.Fatalf("own build kept: %v", be.WritesOf("imagebuilds"))
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/dana-team/studio/internal/ports"
@@ -80,8 +81,17 @@ type group struct {
 }
 
 type project struct {
+	ID      int    `json:"id"`
 	HTTPURL string `json:"http_url_to_repo"`
 	WebURL  string `json:"web_url"`
+	// MarkedForDeletionOn is set while the project waits out the instance's
+	// deletion delay; MarkedForDeletionAt is its older name (Premium).
+	MarkedForDeletionOn string `json:"marked_for_deletion_on"`
+	MarkedForDeletionAt string `json:"marked_for_deletion_at"`
+}
+
+func (pr project) markedForDeletion() bool {
+	return pr.MarkedForDeletionOn != "" || pr.MarkedForDeletionAt != ""
 }
 
 func (p *Provider) group(ctx context.Context, full string) (group, error) {
@@ -119,7 +129,11 @@ func (p *Provider) EnsureRepo(ctx context.Context, ref ports.RepoRef) (ports.Rep
 	var pr project
 	err := p.do(ctx, "GET", "/projects/"+url.PathEscape(full), nil, &pr)
 	if err == nil {
-		return ports.Repo{Ref: ref, CloneURL: pr.HTTPURL, WebURL: pr.WebURL}, false, nil
+		if pr.markedForDeletion() {
+			// Adopting it would lose the app when GitLab removes it.
+			return ports.Repo{}, false, fmt.Errorf("%s: %w", pr.WebURL, ports.ErrRepoPendingDeletion)
+		}
+		return pr.repo(ref), false, nil
 	}
 	if !errors.Is(err, errNotFound) {
 		return ports.Repo{}, false, err
@@ -132,7 +146,81 @@ func (p *Provider) EnsureRepo(ctx context.Context, ref ports.RepoRef) (ports.Rep
 	if err != nil {
 		return ports.Repo{}, false, err
 	}
-	return ports.Repo{Ref: ref, CloneURL: pr.HTTPURL, WebURL: pr.WebURL}, true, nil
+	return pr.repo(ref), true, nil
+}
+
+func (pr project) repo(ref ports.RepoRef) ports.Repo {
+	r := ports.Repo{Ref: ref, CloneURL: pr.HTTPURL, WebURL: pr.WebURL}
+	if pr.ID > 0 {
+		r.ID = strconv.Itoa(pr.ID)
+	}
+	return r
+}
+
+// DeleteRepo marks <root>/<cluster>/<namespace>/<app> for deletion. GitLab
+// answers 202 and, with delayed deletion (the default on Premium and
+// Ultimate since 16.0, configurable per instance), keeps the project for
+// the instance's deletion delay before removing it; without it, it removes
+// the project in the background at once. A project already marked is not
+// deleted again, so a retried delete never changes how long GitLab keeps it.
+func (p *Provider) DeleteRepo(ctx context.Context, repo ports.Repo) (ports.RepoDeletion, error) {
+	full := p.GroupPath(repo.Ref.Cluster, repo.Ref.Namespace) + "/" + repo.Ref.App
+	var pr project
+	err := p.do(ctx, "GET", "/projects/"+url.PathEscape(full), nil, &pr)
+	if errors.Is(err, errNotFound) {
+		return ports.RepoDeletion{}, fmt.Errorf("gitlab project %s: %w", full, ports.ErrNotFound)
+	}
+	if err != nil {
+		return ports.RepoDeletion{}, err
+	}
+	d := ports.RepoDeletion{ID: strconv.Itoa(pr.ID)}
+	if pr.markedForDeletion() {
+		return d, nil
+	}
+	err = p.do(ctx, "DELETE", "/projects/"+d.ID, nil, nil)
+	if errors.Is(err, errNotFound) {
+		return ports.RepoDeletion{}, fmt.Errorf("gitlab project %s: %w", full, ports.ErrNotFound)
+	}
+	if err != nil {
+		return ports.RepoDeletion{}, err
+	}
+	return d, nil
+}
+
+// RepoGone reports whether GitLab has removed the project. It looks the
+// project up by id: newer GitLab versions rename a project when they mark
+// it, so its path may no longer name it.
+func (p *Provider) RepoGone(ctx context.Context, d ports.RepoDeletion) (bool, error) {
+	if _, err := strconv.Atoi(d.ID); err != nil {
+		return false, fmt.Errorf("gitlab: %q is not a project id", d.ID)
+	}
+	var pr project
+	err := p.do(ctx, "GET", "/projects/"+d.ID, nil, &pr)
+	if errors.Is(err, errNotFound) {
+		return true, nil
+	}
+	return false, err
+}
+
+// MarkRepoAgain marks a project for deletion again when it was restored in
+// GitLab after studio marked it. It finds the project by id, as RepoGone.
+func (p *Provider) MarkRepoAgain(ctx context.Context, d ports.RepoDeletion) (bool, error) {
+	if _, err := strconv.Atoi(d.ID); err != nil {
+		return false, fmt.Errorf("gitlab: %q is not a project id", d.ID)
+	}
+	var pr project
+	err := p.do(ctx, "GET", "/projects/"+d.ID, nil, &pr)
+	if errors.Is(err, errNotFound) {
+		return false, fmt.Errorf("gitlab project %s: %w", d.ID, ports.ErrNotFound)
+	}
+	if err != nil || pr.markedForDeletion() {
+		return false, err
+	}
+	err = p.do(ctx, "DELETE", "/projects/"+d.ID, nil, nil)
+	if errors.Is(err, errNotFound) {
+		return false, fmt.Errorf("gitlab project %s: %w", d.ID, ports.ErrNotFound)
+	}
+	return err == nil, err
 }
 
 type user struct {
