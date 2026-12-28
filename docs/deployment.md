@@ -87,7 +87,7 @@ Mirror these into your registry. "Setting" is where you give the mirrored refere
 | Image | Used by | Setting |
 |---|---|---|
 | Node 24 (`node:24-alpine`, or your hardened Node 24 base; it must trust your internal CA, §3.6) | template `Dockerfile`, workspace image, studio image's `template` stage | `template.options.baseImage` (§8.4; written into each new app's `Dockerfile`), workspace `--build-arg BASE_IMAGE`, studio `--build-arg NODE_IMAGE` |
-| Go 1.27.1 or later (`golang:1.27-alpine`) | studio image `build` stage | `--build-arg GO_IMAGE` (§4.4) |
+| Go 1.27.4 or later (`golang:1.27-alpine`) | studio image `build` stage | `--build-arg GO_IMAGE` (§4.4) |
 | a static base with CA certificates and a non-root user (`gcr.io/distroless/static:nonroot`) | studio image runtime | `--build-arg RUNTIME_IMAGE` (§4.4) |
 | the studio image | the studio Capp | Helm `image.repository` (§8.10) |
 | the workspace image | workspace Capps | `preview.options.image` (§8.6) |
