@@ -151,7 +151,7 @@ func TestApply_FirstPublishCreatesAll(t *testing.T) {
 		}
 	}
 	f := be.Last("cfunc/functions", "shop-report")
-	if f["pool"] != "studio-node" || !equalJSON(f["source"], js(map[string]any{"url": "https://git.example.com/rcs-apps/c1/ns1/shop.git", "ref": "abc123", "path": "functions/report/dist/index.js", "build": false})) {
+	if f["pool"] != "studio-node" || !equalJSON(f["source"], js(map[string]any{"url": "https://git.example.com/rcs-apps/c1/ns1/shop.git", "ref": "abc123", "path": "functions/report/dist", "build": false})) {
 		t.Fatalf("function %v", f)
 	}
 	vols := as[[]any](f["secretVolumes"])

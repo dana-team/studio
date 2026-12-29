@@ -32,8 +32,8 @@ export async function buildFunctions(root = process.cwd()) {
       // Fission's Node runtime calls module.exports; the source has a default export.
       footer: { js: "module.exports=module.exports.default||module.exports;" },
     });
-    // This package is "type": "module"; mark the CommonJS bundle as such for
-    // local runs. Only index.js is deployed.
+    // This package is "type": "module"; mark the CommonJS bundle as such.
+    // The whole dist folder is deployed, so index.js must stay its only script.
     writeFileSync(join(root, "functions", fn.name, "dist", "package.json"), '{ "type": "commonjs" }\n');
     const size = statSync(outfile).size;
     if (size > MAX_BUNDLE_BYTES) {

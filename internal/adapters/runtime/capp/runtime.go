@@ -361,8 +361,10 @@ func (r *Runtime) applyFunction(ctx context.Context, c ports.Caller, d ports.Dep
 		Name:   FunctionName(d.Ref.App, f.Name),
 		Labels: appLabels(d.Ref),
 		Pool:   r.cfg.Cfunc.Pool,
+		// The folder, not the bundle in it: newer capp-backends refuse a file.
+		// index.js is its one script, so the Node runtime needs no entrypoint.
 		Source: cfunc.FunctionSource{URL: d.Repo.CloneURL, Ref: d.Revision,
-			Path: "functions/" + f.Name + "/dist/index.js", Build: &noBuild},
+			Path: "functions/" + f.Name + "/dist", Build: &noBuild},
 		SecretVolumes: []cfunc.SecretVolume{{SecretName: SecretName(d.Ref.App)}},
 	}
 	for i, t := range f.Triggers {
