@@ -3,7 +3,7 @@ module github.com/dana-team/studio
 go 1.27.4
 
 require (
-	github.com/dana-team/capp-backend v1.4.1
+	github.com/dana-team/capp-backend v1.4.2
 	github.com/gin-gonic/gin v1.12.0
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
